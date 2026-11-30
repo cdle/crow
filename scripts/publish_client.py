@@ -107,14 +107,15 @@ try:
   out.flush();os.fsync(out.fileno())
  archive=pathlib.Path(temporary)
  assert hashlib.sha256(archive.read_bytes()).hexdigest()==metadata['sha256'],'upload checksum mismatch'
- with tempfile.TemporaryDirectory(prefix='crow-package-check-',dir='/run') as unpack:
+ # /run is commonly mounted noexec. Use the same executable filesystem as B.
+ with tempfile.TemporaryDirectory(prefix='crow-package-check-',dir='/opt') as unpack:
   destination=pathlib.Path(unpack)
   with tarfile.open(archive,'r:gz') as tar:
    for member in tar.getmembers():
     assert (member.isdir() or member.isfile()) and not member.issym() and not member.islnk()
     resolved=(destination/member.name).resolve()
     assert destination in resolved.parents,'unsafe archive path'
-   tar.extractall(destination)
+   tar.extractall(destination,**({'filter':'data'} if hasattr(tarfile,'data_filter') else {}))
   package=destination/'crow-a-linux-amd64'
   assert not (package/'state').exists() and not list(package.glob('*.key'))
   config=json.loads((package/'client.json').read_text())
