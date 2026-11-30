@@ -36,6 +36,17 @@ B 内置控制面板，显示节点在线状态、UUID、名称、虚拟 IP、�
 `https://derp.toolcalls.org:18443/`，回环上游为 `127.0.0.1:18090`。TLS 使用该域名的现有
 证书，凭据文件保存在 `/etc/crow/dashboard.credential`，不包含在 A 下载包或源码仓库中。
 
+Nginx 必须保留包含端口号的 `Host`，并允许保存多个公钥时的请求体大小：
+
+```nginx
+client_max_body_size 1m;
+proxy_set_header Host $http_host;
+proxy_set_header Authorization $http_authorization;
+proxy_set_header X-Forwarded-Proto https;
+```
+
+使用 `$host` 会丢掉 `:18443`，使浏览器的同源写请求被拒绝。
+
 `GET /api/status` 返回 `summary`、`nodes`、`events`。修改 SSH 策略使用
 `PUT /api/nodes/{uuid}/ssh`，提交升级使用 `POST /api/nodes/{uuid}/upgrade`；其他方法返回 `405`。
 接口不返回加入密钥、面板密码、TLS 私钥或 CA 私钥。部署后可用浏览器访问，按提示输入

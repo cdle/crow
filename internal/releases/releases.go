@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"crow/internal/releasehttp"
 )
 
 const (
@@ -72,7 +74,7 @@ type asset struct {
 
 // New creates a production resolver for cdle/crow.
 func New() *Resolver {
-	r, _ := newWithHTTPClient(&http.Client{Timeout: 30 * time.Second}, defaultAPIBase)
+	r, _ := newWithHTTPClient(&http.Client{Transport: releasehttp.Transport(), Timeout: 30 * time.Second}, defaultAPIBase)
 	r.requestInterval = time.Second
 	return r
 }

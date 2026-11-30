@@ -23,13 +23,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"crow/internal/releasehttp"
 )
 
 const (
 	maxArchiveBytes  = 64 << 20
 	maxExpandedBytes = 128 << 20
 	maxManifestBytes = 64 << 10
-	downloadTimeout  = 2 * time.Minute
+	downloadTimeout  = 5 * time.Minute
 )
 
 var (
@@ -98,7 +100,7 @@ func New(stateDir, baseExecutable, currentVersion string) (*Manager, error) {
 	}
 	manager := &Manager{
 		stateDir: stateDir, base: base, current: currentVersion,
-		client:   &http.Client{Timeout: downloadTimeout, CheckRedirect: checkReleaseRedirect},
+		client:   &http.Client{Transport: releasehttp.Transport(), Timeout: downloadTimeout, CheckRedirect: checkReleaseRedirect},
 		prepared: make(map[string]selection),
 	}
 	if _, err := manager.readManifest(); err != nil {

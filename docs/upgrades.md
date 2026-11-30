@@ -2,6 +2,8 @@
 
 B 通过已认证的反向 h2mux 控制流请求 A 升级。A 不接受任意 URL，也不需要 GitHub token。B 的 resolver 只读取公开 `cdle/crow` release API，要求平台归档和 `SHA256SUMS`，并验证 GitHub release/CDN 主机、版本标签和 SHA-256。
 
+GitHub 元数据、校验清单和归档使用独立的 HTTP/1.1 HTTPS 客户端，避免部分网络路径在 HTTP/2 握手后等待响应超时；Crow 节点之间仍使用 h2mux。元数据解析最多 30 秒，A 下载归档最多 5 分钟，超时后保留当前版本并报告错误。
+
 GitHub Actions 在推送 `vMAJOR.MINOR.PATCH` 标签或手动选择已有标签时，先运行全包 race 测试和 `go vet`，再构建 `linux/{amd64,arm64}`、`darwin/{amd64,arm64}` 和 `windows/amd64`。每个 `crow-<goos>-<goarch>.tar.gz` 只含一个根目录可执行文件，发布同时包含 `SHA256SUMS`。版本只有在工作流成功发布 release 及校验清单后才能被 B 解析。
 
 B 面板可以提交空版本（最新稳定）或精确 `v*` 标签。B 根据 A 通过认证控制流报告的平台选择资产，将任务持久保存。已报告升级能力和平台的 A 离线时仍可排队，任务等待下一次控制连接；B 重启后需先等 A 重新报告运行信息，才能提交新任务。A 端处理流程如下：
