@@ -28,6 +28,35 @@ type ptyRequest struct {
 
 type execRequest struct{ Command string }
 
+const sessionPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+func executableShell(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, err = exec.LookPath(path)
+	return err == nil
+}
+
+// Interactive logins prefer Bash even when Crow was started by a service with
+// SHELL=/bin/sh. Search only the same fixed system path exposed to the session.
+func interactiveShell(configured, path string) string {
+	for _, directory := range filepath.SplitList(path) {
+		candidate := filepath.Join(directory, "bash")
+		if filepath.IsAbs(directory) && executableShell(candidate) {
+			return candidate
+		}
+	}
+	if executableShell(configured) {
+		return configured
+	}
+	return "/bin/sh"
+}
+
 func killCommand(command *exec.Cmd) error {
 	if command == nil || command.Process == nil {
 		return os.ErrProcessDone
@@ -82,6 +111,7 @@ func (s *Server) serveSession(parent context.Context, channel ssh.Channel, reque
 			shell = "/bin/sh"
 		}
 		if interactive {
+			shell = interactiveShell(shell, sessionPath)
 			command = exec.CommandContext(ctx, shell, "-l")
 		} else {
 			command = exec.CommandContext(ctx, shell, "-c", shellCommand)
@@ -95,7 +125,7 @@ func (s *Server) serveSession(parent context.Context, channel ssh.Channel, reque
 		}
 		command.Dir = home
 		// Do not expose the Crow process's credentials or enrollment environment.
-		command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home,
+		command.Env = []string{"PATH=" + sessionPath, "HOME=" + home,
 			"USER=" + current.Username, "LOGNAME=" + current.Username, "SHELL=" + shell}
 		command.Cancel = func() error { return killCommand(command) }
 		command.WaitDelay = time.Second

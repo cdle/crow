@@ -90,7 +90,7 @@ func (m *Monitor) changeUpgrade(id string, change func(*UpgradeState) error) err
 	if err := change(&next); err != nil {
 		return err
 	}
-	candidate := diskState{Version: 2, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...)}
+	candidate := m.diskStateLocked()
 	for i := range candidate.Nodes {
 		if candidate.Nodes[i].ID == id {
 			candidate.Nodes[i].Upgrade = copyUpgrade(next)

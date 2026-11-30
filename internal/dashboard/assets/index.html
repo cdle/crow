@@ -25,7 +25,7 @@
         <div>
           <p class="eyebrow">RELAY OVERVIEW</p>
           <h1 id="page-title">每个连接，都看得见。</h1>
-          <p class="intro-copy">查看节点与加入记录，管理 A 端 SSH 和版本升级。</p>
+          <p class="intro-copy">查看节点与加入记录，管理节点备注、SSH 和版本升级。</p>
         </div>
         <div class="sync-area">
           <button type="button" class="refresh-button" id="refresh-button"><span class="refresh-symbol" aria-hidden="true">↻</span><span id="refresh-label">立即刷新</span></button>
@@ -38,7 +38,7 @@
 
       <section class="metrics" aria-label="节点概览">
         <article class="metric metric-online"><div class="metric-label"><span class="small-dot green" aria-hidden="true"></span>在线节点</div><p class="metric-value" id="online-count">—</p><p class="metric-footnote">当前持有有效连接的节点</p></article>
-        <article class="metric"><div class="metric-label">全部节点</div><p class="metric-value" id="total-count">—</p><p class="metric-footnote">已分配地址的节点</p></article>
+        <article class="metric"><div class="metric-label">全部节点</div><p class="metric-value" id="total-count">—</p><p class="metric-footnote">面板中保留的节点</p></article>
         <article class="metric"><div class="metric-label">活动连接</div><p class="metric-value" id="carrier-count">—</p><p class="metric-footnote">正向与反向 carrier 总数</p></article>
         <article class="metric"><div class="metric-label">本次运行</div><p class="metric-value metric-duration" id="uptime">—</p><p class="metric-footnote" id="started-at">B 端启动后累计时长</p></article>
       </section>
@@ -49,13 +49,13 @@
         <div class="panel-header">
           <div class="section-title"><h2 id="nodes-heading">节点</h2><span class="count-badge" id="node-list-count">0</span></div>
           <div class="table-controls">
-            <label class="search-field"><span class="search-icon" aria-hidden="true">⌕</span><span class="sr-only">搜索节点名称、UUID 或 IP</span><input id="node-search" type="search" placeholder="搜索名称、UUID 或 IP" autocomplete="off" maxlength="300"></label>
+            <label class="search-field"><span class="search-icon" aria-hidden="true">⌕</span><span class="sr-only">搜索节点名称、备注、UUID 或 IP</span><input id="node-search" type="search" placeholder="搜索名称、备注、UUID 或 IP" autocomplete="off" maxlength="300"></label>
             <label class="sr-only" for="node-filter">节点在线状态</label>
             <select id="node-filter"><option value="all">全部状态</option><option value="online">仅在线</option><option value="offline">仅离线</option></select>
           </div>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="节点列表，可横向滚动">
-          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th><th scope="col">SSH</th><th scope="col">版本 / 升级</th></tr></thead><tbody id="node-body"></tbody></table>
+          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">备注</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th><th scope="col">SSH</th><th scope="col">版本 / 升级</th></tr></thead><tbody id="node-body"></tbody></table>
         </div>
         <div class="empty-state" id="node-empty"><span class="empty-mark" aria-hidden="true">⌁</span><p class="empty-title" id="node-empty-title">正在读取节点</p><p id="node-empty-copy">连接状态载入后会显示在这里。</p></div>
         <div class="table-footer"><span id="node-summary">正在读取节点列表</span><span>在线状态依据当前 carrier 连接</span></div>
@@ -67,7 +67,7 @@
           <div class="event-controls"><label class="sr-only" for="event-filter">日志类型</label><select id="event-filter"><option value="all">全部日志</option><option value="enrollment">加入与认证</option><option value="joined">首次加入</option><option value="rejoined">再次加入</option><option value="rejected">加入被拒</option><option value="online">节点上线</option><option value="offline">节点离线</option><option value="ssh">SSH 设置</option><option value="upgrade">节点升级</option></select></div>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="加入日志，可横向滚动">
-          <table class="event-table"><thead><tr><th scope="col">时间</th><th scope="col">事件</th><th scope="col">节点</th><th scope="col">来源</th><th scope="col">详情</th></tr></thead><tbody id="event-body"></tbody></table>
+          <table class="event-table"><thead><tr><th scope="col">时间</th><th scope="col">事件</th><th scope="col">节点</th><th scope="col">备注</th><th scope="col">来源</th><th scope="col">详情</th></tr></thead><tbody id="event-body"></tbody></table>
         </div>
         <div class="empty-state" id="event-empty"><span class="empty-mark" aria-hidden="true">≡</span><p class="empty-title" id="event-empty-title">正在读取日志</p><p id="event-empty-copy">节点加入及连接变化后，会在此留下记录。</p></div>
         <div class="table-footer"><span id="event-summary">正在读取日志</span><span>时间按浏览器所在时区显示</span></div>
@@ -101,6 +101,28 @@
       <p id="upgrade-delivery" class="ssh-delivery" aria-live="polite"></p>
       <p id="upgrade-result" class="ssh-result" role="status" aria-live="polite"></p>
       <div class="ssh-actions"><button type="button" id="upgrade-cancel" class="ssh-secondary">关闭</button><button type="submit" id="upgrade-save" class="ssh-primary">提交升级</button></div>
+    </form>
+  </dialog>
+  <dialog id="note-editor" class="ssh-editor" aria-labelledby="note-editor-title" aria-describedby="note-editor-copy">
+    <form id="note-form">
+      <div class="ssh-dialog-heading"><h2 id="note-editor-title">节点备注</h2><button type="button" id="note-close" class="ssh-close" aria-label="关闭备注编辑">×</button></div>
+      <p id="note-node" class="mono ssh-node-label"></p>
+      <p id="note-editor-copy" class="ssh-copy">备注由 B 保存，节点重新连接或 B 重启后仍会保留。留空保存可清除备注。</p>
+      <label class="ssh-field" for="note-text">备注内容<textarea id="note-text" rows="5" maxlength="1024" autocomplete="off" placeholder="例如：家中 NAS · 书房"></textarea></label>
+      <p id="note-count" class="ssh-delivery">0 / 512 个字符</p>
+      <p id="note-result" class="ssh-result" role="status" aria-live="polite"></p>
+      <div class="ssh-actions"><button type="button" id="note-cancel" class="ssh-secondary">取消</button><button type="submit" id="note-save" class="ssh-primary">保存备注</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-editor" class="ssh-editor" aria-labelledby="delete-editor-title" aria-describedby="delete-editor-copy">
+    <form id="delete-form">
+      <div class="ssh-dialog-heading"><h2 id="delete-editor-title">删除节点</h2><button type="button" id="delete-close" class="ssh-close" aria-label="关闭删除确认">×</button></div>
+      <p id="delete-node" class="mono ssh-node-label"></p>
+      <p id="delete-note" class="delete-note" hidden></p>
+      <p id="delete-editor-copy" class="ssh-copy">将删除此节点的面板记录、备注和 SSH 设置。虚拟 IP 租约仍会保留；如果 A 再次连接，该节点会重新出现在面板中。</p>
+      <p id="delete-availability" class="ssh-delivery" aria-live="polite"></p>
+      <p id="delete-result" class="ssh-result" role="status" aria-live="polite"></p>
+      <div class="ssh-actions"><button type="button" id="delete-cancel" class="ssh-secondary">取消</button><button type="submit" id="delete-confirm" class="ssh-danger">确认删除</button></div>
     </form>
   </dialog>
 </body>

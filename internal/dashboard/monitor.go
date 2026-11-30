@@ -33,6 +33,7 @@ type Options struct {
 }
 
 type Node struct {
+	Note                  string       `json:"note,omitempty"`
 	BuildVersion          string       `json:"build_version,omitempty"`
 	GOOS                  string       `json:"goos,omitempty"`
 	GOARCH                string       `json:"goarch,omitempty"`
@@ -85,9 +86,10 @@ type Status struct {
 }
 
 type diskState struct {
-	Version int     `json:"version"`
-	Nodes   []Node  `json:"nodes"`
-	Events  []Event `json:"events"` // Oldest first, bounded by historyLimit.
+	Version int      `json:"version"`
+	Deleted []string `json:"deleted,omitempty"`
+	Nodes   []Node   `json:"nodes"`
+	Events  []Event  `json:"events"` // Oldest first, bounded by historyLimit.
 }
 
 // Monitor keeps tunnel callbacks short. Its single writer coalesces updates and
@@ -97,6 +99,7 @@ type Monitor struct {
 	startedAt  time.Time
 	mu         sync.RWMutex
 	nodes      map[string]*Node
+	deleted    map[string]bool
 	events     []Event
 	persistErr error
 	closed     bool
@@ -115,7 +118,7 @@ func New(options Options) (*Monitor, error) {
 	if options.Logger == nil {
 		options.Logger = slog.Default()
 	}
-	m := &Monitor{options: options, startedAt: time.Now().UTC(), nodes: make(map[string]*Node),
+	m := &Monitor{options: options, startedAt: time.Now().UTC(), nodes: make(map[string]*Node), deleted: make(map[string]bool),
 		events: make([]Event, 0), dirty: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), sshChanges: make(chan struct{}, 1)}
 	if options.StateFile != "" {
 		if err := m.load(); err != nil {
@@ -169,6 +172,9 @@ func (m *Monitor) load() error {
 		if node.ID == "" || m.nodes[node.ID] != nil {
 			return errors.New("invalid or duplicate dashboard node identity")
 		}
+		if _, err := normalizeNodeNote(node.Note); err != nil {
+			return fmt.Errorf("invalid persisted node note: %w", err)
+		}
 		policy, err := normalizeSSHPolicy(node.SSH)
 		if err != nil {
 			return fmt.Errorf("invalid persisted SSH policy: %w", err)
@@ -190,6 +196,12 @@ func (m *Monitor) load() error {
 		}
 		copy := node
 		m.nodes[node.ID] = &copy
+	}
+	for _, id := range state.Deleted {
+		if id == "" || m.deleted[id] || m.nodes[id] != nil {
+			return errors.New("invalid or conflicting deleted dashboard node")
+		}
+		m.deleted[id] = true
 	}
 	if len(state.Events) > historyLimit {
 		state.Events = state.Events[len(state.Events)-historyLimit:]
@@ -248,6 +260,9 @@ func (m *Monitor) Seed(id, name, virtualIP string) {
 	if m.closed {
 		return
 	}
+	if m.deleted[id] {
+		return
+	}
 	m.nodeLocked(id, name, virtualIP, "")
 	m.changedLocked()
 }
@@ -262,6 +277,7 @@ func (m *Monitor) Enroll(id, name, virtualIP, remoteAddr string) {
 		return
 	}
 	now := time.Now().UTC()
+	delete(m.deleted, id)
 	n := m.nodeLocked(id, name, virtualIP, remoteAddr)
 	kind, message := "rejoined", "节点重新加入，保留原虚拟地址"
 	if n.FirstSeen.IsZero() {
@@ -304,6 +320,7 @@ func (m *Monitor) Connect(id, name, virtualIP, remoteAddr, kind string) func() {
 		return func() {}
 	}
 	now := time.Now().UTC()
+	delete(m.deleted, id)
 	n := m.nodeLocked(id, name, virtualIP, remoteAddr)
 	wasOnline := n.ForwardCarriers+n.ReverseCarriers > 0
 	if n.FirstSeen.IsZero() {
@@ -403,11 +420,23 @@ func (m *Monitor) Snapshot() Status {
 	return Status{Summary: summary, Nodes: nodes, Events: events}
 }
 
+// diskStateLocked includes deletion markers in every synchronous and background
+// transaction so lease seeding cannot resurrect a deleted row after restart.
+// Caller holds mu (read or write).
+func (m *Monitor) diskStateLocked() diskState {
+	deleted := make([]string, 0, len(m.deleted))
+	for id := range m.deleted {
+		deleted = append(deleted, id)
+	}
+	sort.Strings(deleted)
+	return diskState{Version: 2, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...), Deleted: deleted}
+}
+
 func (m *Monitor) persist() error {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 	m.mu.RLock()
-	state := diskState{Version: 2, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...)}
+	state := m.diskStateLocked()
 	m.mu.RUnlock()
 	return m.persistState(state)
 }

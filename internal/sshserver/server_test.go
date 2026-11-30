@@ -260,8 +260,8 @@ func TestInteractivePTYAndResize(t *testing.T) {
 	if err := session.WindowChange(42, 100); err != nil {
 		t.Fatal(err)
 	}
-	output, err := session.CombinedOutput("stty size; printf pty-ready")
-	if err != nil || !strings.Contains(string(output), "42 100") || !strings.Contains(string(output), "pty-ready") {
+	output, err := session.CombinedOutput("stty size; printf pty-ready; printf ' exec-shell-%s' \"$SHELL\"")
+	if err != nil || !strings.Contains(string(output), "42 100") || !strings.Contains(string(output), "pty-ready") || !strings.Contains(string(output), "exec-shell-/bin/sh") {
 		t.Fatalf("PTY output %q: %v", output, err)
 	}
 }
@@ -289,12 +289,17 @@ func TestInteractiveShell(t *testing.T) {
 	var output strings.Builder
 	session.Stdout = &output
 	session.Stderr = &output
-	session.Stdin = strings.NewReader("printf 'shell-%s\\n' ready\nexit\n")
+	session.Stdin = strings.NewReader("printf 'shell-%s\\n' ready\nprintf 'bash-version-%s\\n' \"${BASH_VERSION:-missing}\"\nprintf 'shell-env-%s\\n' \"$SHELL\"\nexit\n")
 	if err := session.Shell(); err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Wait(); err != nil || !strings.Contains(output.String(), "shell-ready") {
 		t.Fatalf("interactive shell: %q, %v", output.String(), err)
+	}
+	if info, err := os.Stat("/bin/bash"); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		if strings.Contains(output.String(), "bash-version-missing") || !strings.Contains(output.String(), "bash-version-") || !strings.Contains(output.String(), "/bash\r\n") {
+			t.Fatalf("interactive SSH did not default to Bash with matching SHELL: %q", output.String())
+		}
 	}
 }
 

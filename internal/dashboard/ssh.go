@@ -111,7 +111,7 @@ func (m *Monitor) SetSSHPolicy(id string, policy SSHPolicy) error {
 		return errors.New("SSH configuration revision exhausted")
 	}
 	policy.Revision = node.SSH.Revision + 1
-	candidate := diskState{Version: 2, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...)}
+	candidate := m.diskStateLocked()
 	for i := range candidate.Nodes {
 		if candidate.Nodes[i].ID == id {
 			candidate.Nodes[i].SSH = copySSHPolicy(policy)

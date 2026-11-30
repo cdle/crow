@@ -39,12 +39,20 @@ func (m *Monitor) Handler() http.Handler {
 			http.Error(w, "需要管理员认证", http.StatusUnauthorized)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/note") {
+			m.handleNodeNote(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/upgrade") {
 			m.handleUpgrade(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/ssh") {
 			m.handleSSH(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/nodes/") {
+			m.handleDeleteNode(w, r)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

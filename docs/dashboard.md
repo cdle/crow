@@ -1,9 +1,9 @@
 # B 控制面板
 
 B 内置控制面板，显示节点在线状态、UUID、名称、虚拟 IP、连接来源、首次加入、
-最近状态变化、本次在线时长，以及正向和反向物理连接数。节点可按名称、UUID、IP 搜索，
+最近状态变化、本次在线时长，以及正向和反向物理连接数。节点可按名称、备注、UUID、IP 搜索，
 按在线状态筛选。加入日志记录首次加入、再次加入、认证拒绝、上线和离线，最新记录在前，
-可按类型筛选。节点还显示 A 的构建版本和运行平台，支持管理 SSH 策略及提交远程升级。页面每五秒自动刷新，也可手动刷新，所有资源均嵌入程序。
+可按类型筛选。节点列表和加入日志均单独显示备注列，原节点名称保留；日志按 UUID 显示当前备注。节点还显示 A 的构建版本和运行平台，支持管理 SSH 策略及提交远程升级。页面每五秒自动刷新，也可手动刷新，所有资源均嵌入程序。
 
 ## 配置
 
@@ -48,7 +48,7 @@ proxy_set_header X-Forwarded-Proto https;
 使用 `$host` 会丢掉 `:18443`，使浏览器的同源写请求被拒绝。
 
 `GET /api/status` 返回 `summary`、`nodes`、`events`。修改 SSH 策略使用
-`PUT /api/nodes/{uuid}/ssh`，提交升级使用 `POST /api/nodes/{uuid}/upgrade`；其他方法返回 `405`。
+`PUT /api/nodes/{uuid}/ssh`，提交升级使用 `POST /api/nodes/{uuid}/upgrade`，保存备注使用 `PUT /api/nodes/{uuid}/note`，删除离线节点使用 `DELETE /api/nodes/{uuid}`；这些资源不支持的方法返回 `405`。
 接口不返回加入密钥、面板密码、TLS 私钥或 CA 私钥。部署后可用浏览器访问，按提示输入
 `admin` 和面板密码。
 
@@ -63,13 +63,13 @@ proxy_set_header X-Forwarded-Proto https;
 不是定时心跳。A 每次重新建立 carrier 会先重新认证，因此正常复用过程也可能产生
 “再次加入”记录。
 
-## SSH 与升级 API
+## 节点管理 API
 
-写请求必须使用 `Content-Type: application/json` 和 `X-Crow-Request: 1`。浏览器的
+写请求必须使用 `X-Crow-Request: 1`，含 JSON 请求体的接口还必须使用 `Content-Type: application/json`。浏览器的
 `Origin` 必须与面板同源；`Sec-Fetch-Site` 只能为 `same-origin` 或 `none`。无这些
 浏览器头的命令行客户端仍需认证和请求标记。服务拒绝跨站请求和 preflight，不提供 CORS。
 
-`GET /api/status` 返回 `summary`、`nodes` 和 `events`。节点包含 `id`、`virtual_ip`、`online`、carrier 数、`build_version`、`goos`、`goarch`、`upgrade_supported`、`ssh`、`ssh_status`、`ssh_error`、`ssh_user`、`ssh_host_key_fingerprint` 以及 `upgrade`。`online` 只表示至少一个认证 carrier 存在，不表示目标业务端口健康。
+`GET /api/status` 返回 `summary`、`nodes` 和 `events`。节点包含 `id`、`note`（非空时）、`virtual_ip`、`online`、carrier 数、`build_version`、`goos`、`goarch`、`upgrade_supported`、`ssh`、`ssh_status`、`ssh_error`、`ssh_user`、`ssh_host_key_fingerprint` 以及 `upgrade`。`online` 只表示至少一个认证 carrier 存在，不表示目标业务端口健康。
 
 SSH 设置使用：
 
@@ -81,7 +81,7 @@ X-Crow-Request: 1
 {"enabled":true,"port":2222,"authorized_keys":["ssh-ed25519 AAAA..."]}
 ```
 
-内置 SSH 默认关闭。端口是 A 虚拟地址上的选择器，默认 22；A 不创建物理 SSH 监听端口。最多 64 把公钥，公钥必须是单行 `authorized_keys` 格式；证书、DSA 和带 options 的条目不接受。关闭 SSH 或修改端口/公钥会撤销现有会话。A 检测到控制流断开或超时时恢复关闭状态，重新连接后再应用 B 保存的策略。状态中的用户、主机指纹和应用结果只由认证控制通道报告，不能由 HTTP 请求伪造。
+内置 SSH 默认关闭。交互登录优先使用固定系统 PATH 中可执行的 Bash；没有 Bash 时使用有效的绝对路径 `SHELL`，再回退到 `/bin/sh`。远程命令执行保持原有 Shell 选择。端口是 A 虚拟地址上的选择器，默认 22；A 不创建物理 SSH 监听端口。最多 64 把公钥，公钥必须是单行 `authorized_keys` 格式；证书、DSA 和带 options 的条目不接受。关闭 SSH 或修改端口/公钥会撤销现有会话。A 检测到控制流断开或超时时恢复关闭状态，重新连接后再应用 B 保存的策略。状态中的用户、主机指纹和应用结果只由认证控制通道报告，不能由 HTTP 请求伪造。
 
 远程升级使用：
 
@@ -98,3 +98,24 @@ X-Crow-Request: 1
 升级只使用公开 `cdle/crow` GitHub Actions 发布资产和 `SHA256SUMS`。B 根据 A 报告的 `goos/goarch` 选择归档，A 下载后限制压缩包 64 MiB、展开内容 128 MiB，并执行版本和配置 smoke check。详细生命周期见 [远程升级](upgrades.md)。
 
 `ssh_status` 为 `pending`、`applied`、`error`、`offline` 等应用状态，`applied` 表示已应用策略，策略本身可以是关闭。未提交过升级的节点状态为 `idle`。节点的 `upgrade` 还包含任务 `id`、目标 `version`、错误和请求/完成时间；每个节点同时只能存在一个执行中的任务。
+
+## 节点备注与删除
+
+```text
+PUT /api/nodes/{uuid}/note
+Content-Type: application/json
+X-Crow-Request: 1
+
+{"note":"家中 NAS"}
+```
+
+备注独立于 A 上报的节点名，最多 512 个 Unicode 字符和 2048 个 UTF-8 字节，允许换行与制表符。首尾空白会去除，空字符串可清空备注。接口返回 `200` 和保存后的 `{"note":"..."}`，且成功响应前已持久化。备注在 A 重连或 B 重启后保留，并可用于节点搜索。加入日志的备注列按节点 UUID 显示当前备注；清空备注或删除节点后，历史日志的这一列也相应清空，原始名称和事件保持。
+
+```text
+DELETE /api/nodes/{uuid}
+X-Crow-Request: 1
+```
+
+面板删除前显示确认框。仅允许删除离线且无执行中升级任务的节点；在线或升级中返回 `409`，未知节点返回 `404`，成功返回 `204`。删除清除节点面板记录、备注和 SSH 设置，保留虚拟 IP 租约与历史日志。删除标记持久化，B 重启导入租约时不会恢复该行；A 真正再次连接时才创建使用默认设置的新记录，仍沿用原虚拟 IP。此操作不吊销 A 的 UUID 或加入权限。
+
+升级 B 前应同时备份程序和面板状态文件。旧版 B 使用严格 JSON 解码，不认识新增的备注和删除标记；回滚到旧版程序时必须同时恢复升级前的面板状态备份。
