@@ -1,0 +1,33 @@
+[Unit]
+Description=Crow central relay and TUN gateway
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=crow
+Group=crow
+StateDirectory=crow
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/crow
+ExecStartPre=/opt/crow/crow check -config /etc/crow/server.json
+ExecStart=/opt/crow/crow run -config /etc/crow/server.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/crow
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

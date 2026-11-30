@@ -1,0 +1,20 @@
+{
+  "mode": "server",
+  "listen": ":8443",
+  "network": "10.253.240.0/24",
+  "virtual_ip": "10.253.240.1",
+  "join_key": "02868893-a101-548d-b72d-bb90b447209b",
+  "state_file": "server.state.json",
+  "target_host": "127.0.0.1",
+  "tls": {
+    "cert_file": "server.pem",
+    "key_file": "server-key.pem"
+  },
+  "tun": {
+    "enabled": true,
+    "name": "crow0",
+    "address": "10.253.240.254/32",
+    "mtu": 1400
+  },
+  "socks_listen": ""
+}
