@@ -230,4 +230,28 @@ curl --socks5-hostname 127.0.0.1:1081 http://10.253.240.2:8080/
 | TCP 成功但 UDP 失败 | 应用是否使用 UDP ASSOCIATE、UDP 目标是否应答、控制 TCP 是否仍打开 |
 | 连接中断后业务失败 | 重新建立应用连接；Crow 不恢复已断开的 TCP 流 |
 
-验证端口时运行真实应用请求。`ping` 结果不能证明代理链路或目标服务可用。
+验证端口时运行真实应用请求。`ping` 成功表示该 VIP 的 Crow Echo 往返成功，不能证明目标 TCP/UDP 服务可用。
+
+## 内置 SSH
+
+A 默认关闭内置 SSH。B 面板为每个节点保存策略并通过认证控制流下发；策略包括启用标志、虚拟端口（默认 22）和最多 64 把公钥。启用时，发往 A 虚拟 IP 上该端口的 TCP 请求交给内置 SSH；关闭后恢复普通 `target_host` 端口映射。A 不创建物理 SSH 监听端口，本机原有服务继续按原地址提供访问。
+
+启用后，连接在 A 进程用户下运行；交互 shell 使用 PTY，exec 使用精简的环境变量和 shell。主机密钥持久保存在 `<A.state_file>.ssh_host_key`，因此升级和重启不会改变指纹。停用 SSH、改变端口或改变公钥会关闭已有 SSH 会话；检测到控制流断开或超时时也会关闭会话并回到 disabled，重连后重新应用策略。当前发布平台中的 Linux 和 macOS 支持内置 SSH，Windows 会报告不支持。
+
+例如面板显示 A 的运行用户为 `crow`，把该节点的虚拟端口设为 `2222` 并添加自己的公钥后，使用对应私钥连接（地址以实际分配为准）：
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -p 2222 crow@10.253.240.2
+```
+
+首次连接时可将主机指纹与面板显示值核对。SSH 提供 shell、PTY 和 exec；当前不提供 SFTP 子系统、代理转发或端口转发。
+
+## 真实 VIP Echo
+
+B 的 TUN 为发往已分配 A 虚拟 IP 的 ICMP Echo 请求执行真实往返：B TUN → 反向 carrier → A 回显 → B TUN。每个请求有 3 秒超时、并发和速率限制；离线、未分配或没有返回内容时不会伪造 Echo Reply。A 不创建 TUN 或 raw socket，普通用户即可运行。Echo 只证明该 VIP 的 Crow 隧道往返，不证明任意 TCP/UDP 服务正在监听；服务验证仍应使用实际应用请求。
+
+## 远程升级
+
+B 面板的升级按钮调用 `POST /api/nodes/{uuid}/upgrade`。公开发布由 GitHub Actions 在 `cdle/crow` 的 `v*` 标签构建 Linux、macOS 和 Windows 归档及 `SHA256SUMS`；B 可请求最新稳定版本或精确标签。A 按自身平台下载，限制压缩包 64 MiB、展开后 128 MiB，只接受 GitHub release 下载主机和允许的 CDN 重定向。
+
+A 运行 `crow run` 后，由普通用户启动器管理 worker。候选程序先通过 `crow version` 和 `crow check -config` 检查，再在 `<state_file>.updates/updates/` 下保存候选与 `active.json` 选择清单；事务日志位于 `<state_file>.updates/transaction.json`。候选 worker 启动后必须在 30 秒内重新连接 B 并获得确认，否则回滚到上一版本。升级成功后保留选择的版本、UUID、同一 B 网段内的虚拟 IP、配置和 SSH 主机密钥；下载、选择和回滚文件都在 A 状态目录旁，不覆盖 root 拥有的原程序。已报告升级能力和平台的 A 离线时仍可排队，在下次控制连接时执行；不支持升级的旧 A 需要先用普通部署包安装一次新版本。

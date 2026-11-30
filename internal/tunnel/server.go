@@ -17,6 +17,7 @@ import (
 	"crow/internal/config"
 	"crow/internal/dashboard"
 	"crow/internal/netx"
+	"crow/internal/releases"
 	"crow/internal/state"
 	"crow/internal/wire"
 
@@ -26,33 +27,36 @@ import (
 )
 
 type peer struct {
-	name   string
-	id     wire.UUID
-	ip     netip.Addr
-	mux    *mux.Client
-	dialer *reverseDialer
+	name        string
+	id          wire.UUID
+	ip          netip.Addr
+	mux         *mux.Client
+	dialer      *reverseDialer
+	controlOnce sync.Once
 }
 
 type Server struct {
-	cfg           config.Config
-	log           *slog.Logger
-	tls           *tls.Config
-	listener      net.Listener
-	ctx           context.Context
-	cancel        context.CancelFunc
-	peers         []*peer
-	byIP          map[netip.Addr]*peer
-	peerMu        sync.RWMutex
-	leases        *state.Store
-	network       netip.Prefix
-	direct        *netx.Direct
-	stats         counters
-	mu            sync.Mutex
-	active        map[*trackedConn]struct{}
-	wg            sync.WaitGroup
-	closeOnce     sync.Once
-	dashboard     *dashboard.Monitor
-	dashboardHTTP *http.Server
+	cfg             config.Config
+	log             *slog.Logger
+	tls             *tls.Config
+	listener        net.Listener
+	ctx             context.Context
+	cancel          context.CancelFunc
+	peers           []*peer
+	byIP            map[netip.Addr]*peer
+	peerMu          sync.RWMutex
+	leases          *state.Store
+	network         netip.Prefix
+	direct          *netx.Direct
+	stats           counters
+	mu              sync.Mutex
+	active          map[*trackedConn]struct{}
+	wg              sync.WaitGroup
+	closeOnce       sync.Once
+	releaseResolver releaseResolver
+	upgradeSlots    chan struct{}
+	dashboard       *dashboard.Monitor
+	dashboardHTTP   *http.Server
 }
 
 func NewServer(cfg config.Config, log *slog.Logger) (*Server, error) {
@@ -114,6 +118,8 @@ func NewServer(cfg config.Config, log *slog.Logger) (*Server, error) {
 }
 
 func (s *Server) startDashboard() error {
+	s.releaseResolver = releases.New()
+	s.upgradeSlots = make(chan struct{}, 4)
 	if s.cfg.Dashboard.Listen == "" {
 		return nil
 	}
@@ -122,7 +128,7 @@ func (s *Server) startDashboard() error {
 		return err
 	}
 	s.dashboard, err = dashboard.New(dashboard.Options{
-		StateFile: s.cfg.Dashboard.StateFile, Password: credential,
+		StateFile: s.cfg.Dashboard.StateFile, Password: credential, RequestUpgrade: s.requestUpgrade,
 		Version: s.cfg.BuildVersion, Network: s.cfg.Network, VirtualIP: s.cfg.VirtualIP, Logger: s.log,
 	})
 	if err != nil {
@@ -288,6 +294,10 @@ func (s *Server) handle(raw *trackedConn) error {
 		}
 		s.stats.reverse.Add(1)
 		if s.dashboard != nil {
+			p.controlOnce.Do(func() {
+				s.wg.Add(1)
+				go func() { defer s.wg.Done(); s.managePeer(p) }()
+			})
 			defer s.dashboard.Connect(p.id.String(), p.name, p.ip.String(), conn.RemoteAddr().String(), "reverse")()
 		}
 		s.log.Info("reverse carrier registered", "peer", p.name, "virtual_ip", p.ip)

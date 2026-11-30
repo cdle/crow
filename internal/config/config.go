@@ -49,7 +49,7 @@ type Reconnect struct {
 	MaxDelayMS int `json:"max_delay_ms"`
 }
 
-// Dashboard is a read-only local management endpoint. Put an authenticated TLS
+// Dashboard is an authenticated local management endpoint. Put an authenticated TLS
 // reverse proxy in front of it when accessing it from another host.
 type Dashboard struct {
 	Listen       string `json:"listen,omitempty"`
@@ -62,23 +62,26 @@ type Dashboard struct {
 const DefaultNetwork = "10.253.240.0/24"
 
 type Config struct {
-	Mode         string    `json:"mode"`
-	Server       string    `json:"server,omitempty"`
-	Listen       string    `json:"listen,omitempty"`
-	UUID         string    `json:"uuid,omitempty"`
-	StateFile    string    `json:"state_file,omitempty"`
-	JoinKey      string    `json:"join_key,omitempty"`
-	SocksListen  string    `json:"socks_listen,omitempty"`
-	Network      string    `json:"network,omitempty"`
-	VirtualIP    string    `json:"virtual_ip,omitempty"`
-	TargetHost   string    `json:"target_host,omitempty"`
-	TLS          TLS       `json:"tls"`
-	Peers        []Peer    `json:"peers,omitempty"`
-	TUN          TUN       `json:"tun,omitempty"`
-	Mux          Mux       `json:"mux,omitempty"`
-	Reconnect    Reconnect `json:"reconnect,omitempty"`
-	Dashboard    Dashboard `json:"dashboard,omitempty"`
-	BuildVersion string    `json:"-"`
+	Mode           string    `json:"mode"`
+	Server         string    `json:"server,omitempty"`
+	Listen         string    `json:"listen,omitempty"`
+	UUID           string    `json:"uuid,omitempty"`
+	StateFile      string    `json:"state_file,omitempty"`
+	JoinKey        string    `json:"join_key,omitempty"`
+	SocksListen    string    `json:"socks_listen,omitempty"`
+	Network        string    `json:"network,omitempty"`
+	VirtualIP      string    `json:"virtual_ip,omitempty"`
+	TargetHost     string    `json:"target_host,omitempty"`
+	TLS            TLS       `json:"tls"`
+	Peers          []Peer    `json:"peers,omitempty"`
+	TUN            TUN       `json:"tun,omitempty"`
+	Mux            Mux       `json:"mux,omitempty"`
+	Reconnect      Reconnect `json:"reconnect,omitempty"`
+	Dashboard      Dashboard `json:"dashboard,omitempty"`
+	BuildVersion   string    `json:"-"`
+	ConfigPath     string    `json:"-"`
+	BaseExecutable string    `json:"-"`
+	UpgradeEnabled bool      `json:"-"`
 }
 
 func Load(path string) (Config, error) {
@@ -101,6 +104,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	c.ConfigPath = absolutePath
 	if c.StateFile == "" {
 		c.StateFile = absolutePath + ".state.json"
 	} else if !filepath.IsAbs(c.StateFile) {

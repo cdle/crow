@@ -96,7 +96,7 @@ B 的 Linux TUN 为 B 管理的 `network` 安装专用子网路由，不导入�
 
 目标 `A虚拟IP:P` 进入用户态网络栈后，被转换为反向 TCP/UDP 子流，最终由 A 的普通 socket 连接 `target_host:P`。原始客户端源地址不等于 A 上服务最终看到的来源地址；应用会看到 Crow 连接所使用的本地地址。
 
-ICMP 不是该服务代理协议的一部分。诊断应使用真实 TCP 或 UDP 服务。
+B 支持发往已分配 peer 虚拟 IP 的 IPv4/IPv6 ICMP Echo。B 把 Echo 内容经认证反向会话交给实际 A 回显，收到内容一致的结果后才生成应答；普通 TCP/UDP 服务是否可用仍需单独验证。协议不透传其他任意 ICMP 或 IP 流量。
 
 ## 生命周期和失败语义
 
@@ -118,6 +118,8 @@ peer 注册表从 B 的持久租约及可选的固定 `peers` 加载。通过加
 | 加入和地址 | Crow 加入扩展；持久 UUID 和 B 管理的地址租约 |
 | 反向业务 | Crow v1 注册和角色交换；TCP 和 UDP |
 | 系统透明入口 | B 上的 Linux TUN |
+| VIP Echo | IPv4/IPv6 Echo 经 A 真实回显；不透传任意 ICMP |
+| 控制运维 | Crow 认证控制扩展，支持 SSH 策略和 A 升级 |
 | 标准 sing-box 反向代理 | 不提供 |
 | Xray reverse / Mux.Cool | 不提供 |
 | 系统全流量 VPN、二层网络、任意 L3 协议 | 不提供 |
@@ -133,3 +135,11 @@ TCP 子流支持服务端先发送数据，以及客户端先 `SHUT_WR`、再读
 因此当前版本不能保证任意顺序的双向 TCP 半关闭。完整支持需要传输层表达服务端输出 EOF，同时保持输入方向可读。该限制不影响已验证的 SSH banner、普通双向传输和客户端先结束上传场景。
 
 保留了[独立复现补丁](validation-data/server-half-close-reproduction.patch)，不混入默认通过的回归集。在临时源码副本应用该补丁后运行 `go test -tags with_gvisor -race -run '^TestKnownServerHalfCloseKeepsUpload$' -v ./internal/tunnel`，直接 TCP 子测试通过、Crow 子测试报告上传丢失；这是当前已知限制的复现命令。
+
+## 认证控制和真实 Echo
+
+已认证的反向 h2mux 连接还承载 `control.crow.arpa:443` 控制流。B 在控制帧中发送 SSH 策略、升级命令和确认标识；A 返回应用修订、运行用户、持久主机密钥指纹、构建版本和升级结果。控制流只在已认证 carrier 内存在，不开放公共控制端口。
+
+`echo.crow.arpa:7` 是同一反向会话中的内部回显目标。B 的 TUN 收到发往已分配 peer VIP 的 IPv4/IPv6 ICMP Echo 请求后，把经校验的报文内容交给 A；A 在进程内回显，再由 B 生成 Echo Reply。对于 A 的虚拟 IP，只有真实的 B→A→B 往返成功才产生应答；未分配、离线、超时、畸形、分片和带 IPv6 扩展头的 Echo 报文会被丢弃。A 不需要 TUN、`NET_ADMIN`、raw socket 或物理 ping 监听，这也不是 TCP/UDP 端口健康检查。
+
+该控制目标和 Echo 帧是 Crow 私有扩展，不能用普通 sing-box/Xray 客户端替代。

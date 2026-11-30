@@ -139,3 +139,15 @@ sudo python3 tests/e2e_linux.py --binary "$PWD/bin/crow"
 已在 tcloud、tlite、debian 完成真实公网/NAT 互访、重启和短时观测，详见[三机部署记录](deployment-2026-11-29.md)及其中的原始 JSON。该记录包含功能测试和约 60 秒连续服务检查，不是长期稳定性或吞吐量基准。
 
 尚未声明与第三方 VLESS 客户端的端到端互操作认证。反向注册使用 Crow 自身扩展。当前真实虚拟网卡实现面向 Linux；macOS/Windows 构建可运行 A，不能创建此 Linux TUN。任意顺序的 TCP 双向半关闭尚未完整支持，具体边界见[协议说明](protocol.md#tcp-半关闭边界)。
+
+## 2026-11-30：内置 SSH、真实 ping 和远程升级
+
+a1708 上的全包 `go test -mod=readonly -tags with_gvisor -race -count=1 ./...` 和 `go vet -mod=readonly -tags with_gvisor ./...` 均通过。Linux amd64/arm64、macOS amd64/arm64、Windows amd64 五个平台交叉构建通过；交叉构建不代表已在全部目标系统运行。
+
+`TestLiveSSHPolicyAndRealPeerEcho` 通过真实反向 h2mux 验证：SSH 默认关闭、B 实时修改开关和虚拟端口、多公钥登录、撤销公钥与现有会话、PTY/exec、主机身份持久化，以及控制连接中断后关闭 SSH。Linux SSH 测试也在 UID/GID 65534、无网络、零 capability 的容器中通过。服务模板显式设置 `SHELL=/bin/sh`，供 `nologin` 系统服务账户使用内置 shell。
+
+升级 CLI 测试在 a1708 和 Debian Linux amd64（UID/GID 65534、零 capability、禁止外网）实际通过。测试使用临时 HTTPS release 服务和真实启动器/候选子进程，验证成功切换、候选启动失败回滚、错误 SHA-256 拒绝，以及启动器重启后仍选择已确认版本。UUID、虚拟 IP、配置及 SSH 主机密钥保持。另有回归覆盖首次事务日志写入失败后重试、取消后不再激活、候选完整性检查失败回滚，以及未获 B 确认时停止候选并回滚。
+
+最终 Linux amd64 程序在断开外网的临时容器和独立网络 namespace 中重新执行 `tests/e2e_linux.py`。A 的 UID/GID 为 65534、有效 capability 为零；自动注册、持久 UUID/IP、TLS、24 路 TCP（每路 65,536 字节）、UDP/空数据报、SOCKS5、服务端先发和 SIGTERM 后接口/路由清理均通过。B 通过 raw ICMP socket 向真实 TUN 路由的 A 虚拟 IP 发包，在线和重启后收到内容匹配的 Echo Reply，A 停止后及未分配地址均无应答。
+
+独立 Linux TUN 集成测试同时通过 IPv4/IPv6 Echo、等待真实 peer 回显、离线静默、路由冲突保护和取消清理。GitHub release 的构建脚本已在本地构建并在 Linux 执行归档内程序；实际 Actions 运行和公开发布应以 GitHub 对应运行记录为准。

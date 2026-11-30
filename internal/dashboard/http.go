@@ -5,13 +5,20 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
+	"strings"
+
+	"crow/internal/wire"
 )
 
 //go:embed assets/index.html assets/app.js assets/style.css
 var assets embed.FS
 
-// Handler serves only authenticated, read-only resources. Deploy behind TLS
+// Handler serves authenticated status and node SSH management. Deploy behind TLS
 // termination when making it accessible outside the loopback interface.
 func (m *Monitor) Handler() http.Handler {
 	userHash := sha256.Sum256([]byte("admin"))
@@ -32,9 +39,17 @@ func (m *Monitor) Handler() http.Handler {
 			http.Error(w, "需要管理员认证", http.StatusUnauthorized)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/upgrade") {
+			m.handleUpgrade(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/ssh") {
+			m.handleSSH(w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "只读控制面板", http.StatusMethodNotAllowed)
+			http.Error(w, "此资源只支持读取", http.StatusMethodNotAllowed)
 			return
 		}
 		if r.URL.Path == "/api/status" {
@@ -66,4 +81,80 @@ func (m *Monitor) Handler() http.Handler {
 			_, _ = w.Write(body)
 		}
 	})
+}
+
+// Browser Basic authentication is ambient authority. Requiring JSON plus a
+// custom header prevents simple cross-site requests; cross-origin requests and
+// preflights are rejected, with no CORS headers emitted.
+func validSSHWriteRequest(r *http.Request) bool {
+	if r.Header.Get("X-Crow-Request") != "1" {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host != r.Host || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return false
+		}
+		if u.Scheme == "http" && (r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https") {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Monitor) handleSSH(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT")
+		http.Error(w, "此资源只支持 PUT", http.StatusMethodNotAllowed)
+		return
+	}
+	if !validSSHWriteRequest(r) {
+		http.Error(w, "拒绝跨站或缺少请求标记的设置请求", http.StatusForbidden)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		http.Error(w, "需要 application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), "/ssh")
+	if parsed, err := wire.ParseUUID(id); err != nil || parsed.String() != id {
+		http.NotFound(w, r)
+		return
+	}
+	var input *struct {
+		Enabled        bool     `json:"enabled"`
+		Port           uint16   `json:"port"`
+		AuthorizedKeys []string `json:"authorized_keys"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || input == nil {
+		http.Error(w, "SSH 设置不是有效的 JSON 对象", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		http.Error(w, "只允许一个 JSON 对象", http.StatusBadRequest)
+		return
+	}
+	policy := SSHPolicy{Enabled: input.Enabled, Port: input.Port, AuthorizedKeys: input.AuthorizedKeys}
+	if _, err := normalizeSSHPolicy(policy); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := m.SetSSHPolicy(id, policy); err != nil {
+		if errors.Is(err, ErrUnknownNode) {
+			http.NotFound(w, r)
+		} else {
+			http.Error(w, "SSH 设置未保存，请检查 B 端状态目录和日志", http.StatusInternalServerError)
+		}
+		return
+	}
+	stored, _ := m.SSHPolicy(id)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(stored)
 }

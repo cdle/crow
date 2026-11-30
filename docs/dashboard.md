@@ -1,9 +1,9 @@
 # B 控制面板
 
-B 内置只读控制面板，显示节点在线状态、UUID、名称、虚拟 IP、连接来源、首次加入、
+B 内置控制面板，显示节点在线状态、UUID、名称、虚拟 IP、连接来源、首次加入、
 最近状态变化、本次在线时长，以及正向和反向物理连接数。节点可按名称、UUID、IP 搜索，
 按在线状态筛选。加入日志记录首次加入、再次加入、认证拒绝、上线和离线，最新记录在前，
-可按类型筛选。页面每五秒自动刷新，也可手动刷新，所有资源均嵌入程序。
+可按类型筛选。节点还显示 A 的构建版本和运行平台，支持管理 SSH 策略及提交远程升级。页面每五秒自动刷新，也可手动刷新，所有资源均嵌入程序。
 
 ## 配置
 
@@ -36,7 +36,8 @@ B 内置只读控制面板，显示节点在线状态、UUID、名称、虚拟 I
 `https://derp.toolcalls.org:18443/`，回环上游为 `127.0.0.1:18090`。TLS 使用该域名的现有
 证书，凭据文件保存在 `/etc/crow/dashboard.credential`，不包含在 A 下载包或源码仓库中。
 
-API 为 `GET /api/status`，返回 `summary`、`nodes`、`events`。写请求返回 `405`。
+`GET /api/status` 返回 `summary`、`nodes`、`events`。修改 SSH 策略使用
+`PUT /api/nodes/{uuid}/ssh`，提交升级使用 `POST /api/nodes/{uuid}/upgrade`；其他方法返回 `405`。
 接口不返回加入密钥、面板密码、TLS 私钥或 CA 私钥。部署后可用浏览器访问，按提示输入
 `admin` 和面板密码。
 
@@ -50,3 +51,39 @@ API 为 `GET /api/status`，返回 `summary`、`nodes`、`events`。写请求返
 启用后开始记录，不会根据旧租约编造历史。`最近记录` 表示加入或连接状态变化时间，
 不是定时心跳。A 每次重新建立 carrier 会先重新认证，因此正常复用过程也可能产生
 “再次加入”记录。
+
+## SSH 与升级 API
+
+写请求必须使用 `Content-Type: application/json` 和 `X-Crow-Request: 1`。浏览器的
+`Origin` 必须与面板同源；`Sec-Fetch-Site` 只能为 `same-origin` 或 `none`。无这些
+浏览器头的命令行客户端仍需认证和请求标记。服务拒绝跨站请求和 preflight，不提供 CORS。
+
+`GET /api/status` 返回 `summary`、`nodes` 和 `events`。节点包含 `id`、`virtual_ip`、`online`、carrier 数、`build_version`、`goos`、`goarch`、`upgrade_supported`、`ssh`、`ssh_status`、`ssh_error`、`ssh_user`、`ssh_host_key_fingerprint` 以及 `upgrade`。`online` 只表示至少一个认证 carrier 存在，不表示目标业务端口健康。
+
+SSH 设置使用：
+
+```text
+PUT /api/nodes/{uuid}/ssh
+Content-Type: application/json
+X-Crow-Request: 1
+
+{"enabled":true,"port":2222,"authorized_keys":["ssh-ed25519 AAAA..."]}
+```
+
+内置 SSH 默认关闭。端口是 A 虚拟地址上的选择器，默认 22；A 不创建物理 SSH 监听端口。最多 64 把公钥，公钥必须是单行 `authorized_keys` 格式；证书、DSA 和带 options 的条目不接受。关闭 SSH 或修改端口/公钥会撤销现有会话。A 检测到控制流断开或超时时恢复关闭状态，重新连接后再应用 B 保存的策略。状态中的用户、主机指纹和应用结果只由认证控制通道报告，不能由 HTTP 请求伪造。
+
+远程升级使用：
+
+```text
+POST /api/nodes/{uuid}/upgrade
+Content-Type: application/json
+X-Crow-Request: 1
+
+{"version":"v1.2.3"}
+```
+
+空版本选择最新稳定发布；填写 `v*` 语义版本标签选择精确版本。响应为 `202` 后，可通过 `upgrade.status` 观察任务状态，包括 `resolving`、`pending`、`downloading`、`prepared`、`restarting`、`starting`、`applied`、`rolled_back` 或 `error`/`failed`。已报告升级能力和平台的节点离线时仍可排队；任务保存在 B 状态文件中，A 重连后下发。B 重启后会重新等待 A 报告能力，尚未支持升级的旧 A 需要先安装新版本。
+
+升级只使用公开 `cdle/crow` GitHub Actions 发布资产和 `SHA256SUMS`。B 根据 A 报告的 `goos/goarch` 选择归档，A 下载后限制压缩包 64 MiB、展开内容 128 MiB，并执行版本和配置 smoke check。详细生命周期见 [远程升级](upgrades.md)。
+
+`ssh_status` 为 `pending`、`applied`、`error`、`offline` 等应用状态，`applied` 表示已应用策略，策略本身可以是关闭。未提交过升级的节点状态为 `idle`。节点的 `upgrade` 还包含任务 `id`、目标 `version`、错误和请求/完成时间；每个节点同时只能存在一个执行中的任务。

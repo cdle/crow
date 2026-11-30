@@ -13,6 +13,13 @@
     nodeSummary: byID('node-summary'), eventFilter: byID('event-filter'), eventBody: byID('event-body'),
     eventCount: byID('event-list-count'), eventEmpty: byID('event-empty'), eventEmptyTitle: byID('event-empty-title'),
     eventEmptyCopy: byID('event-empty-copy'), eventSummary: byID('event-summary'),
+    sshEditor: byID('ssh-editor'), sshForm: byID('ssh-form'), sshNode: byID('ssh-editor-node'),
+    sshEnabled: byID('ssh-enabled'), sshPort: byID('ssh-port'), sshKeys: byID('ssh-keys'),
+    sshRuntime: byID('ssh-runtime'), sshDelivery: byID('ssh-delivery'), sshResult: byID('ssh-result'), sshSave: byID('ssh-save'),
+    sshClose: byID('ssh-close'), sshCancel: byID('ssh-cancel'),
+    upgradeEditor: byID('upgrade-editor'), upgradeForm: byID('upgrade-form'), upgradeNode: byID('upgrade-node'),
+    upgradeRuntime: byID('upgrade-runtime'), upgradeVersion: byID('upgrade-version'), upgradeDelivery: byID('upgrade-delivery'),
+    upgradeResult: byID('upgrade-result'), upgradeSave: byID('upgrade-save'), upgradeClose: byID('upgrade-close'), upgradeCancel: byID('upgrade-cancel'),
   };
   const eventTypes = {
     joined: { label: '首次加入', className: 'event-joined' },
@@ -20,11 +27,22 @@
     rejected: { label: '加入被拒', className: 'event-rejected' },
     online: { label: '节点上线', className: 'event-online' },
     offline: { label: '节点离线', className: 'event-offline' },
+    ssh_updated: { label: 'SSH 设置', className: 'event-rejoined' },
+    ssh_applied: { label: 'SSH 已应用', className: 'event-online' },
+    ssh_error: { label: 'SSH 应用失败', className: 'event-rejected' },
+    upgrade_queued: { label: '升级排队', className: 'event-rejoined' },
+    upgrade_applied: { label: '升级完成', className: 'event-online' },
+    upgrade_error: { label: '升级失败', className: 'event-rejected' },
   };
   let state = null;
   let fetching = false;
   let latestFetchedAt = null;
   let pollTimer = null;
+  let editingNodeID = null;
+  let editingRevision = 0;
+  let savingSSH = false;
+  let upgradingNodeID = null;
+  let schedulingUpgrade = false;
 
   function text(value, fallback = '—') {
     if (typeof value !== 'string') return fallback;
@@ -134,6 +152,31 @@
       const connected = element('td', 'uptime-cell', node.online ? duration(node.connected_at) : '—');
       if (node.online && date(node.connected_at)) connected.title = '上线于 ' + dateText(node.connected_at);
       row.append(identity, statusCell, address, remoteCell, carriers, dateCell(node.first_seen), dateCell(node.last_seen), connected);
+      const sshCell = element('td', 'ssh-cell');
+      const policy = node.ssh || {};
+      const sshButton = element('button', 'ssh-edit-button', policy.enabled ? '已开启 · :' + count(policy.port) : 'SSH 设置');
+      sshButton.type = 'button';
+      sshButton.setAttribute('aria-label', '设置节点 ' + text(node.virtual_ip, text(node.id)) + ' 的 SSH');
+      sshButton.addEventListener('click', () => openSSH(node.id));
+      sshCell.append(sshButton, element('span', 'carrier-detail', deliveryText(node)));
+      row.append(sshCell);
+      const upgradeCell = element('td', 'upgrade-cell');
+      const buildVersion = element('span', 'carrier-main mono', text(node.build_version, '等待版本报告'));
+      buildVersion.title = text(node.build_version, '等待版本报告');
+      const upgradeButton = element('button', 'ssh-edit-button', '升级');
+      upgradeButton.type = 'button';
+      upgradeButton.setAttribute('aria-label', '升级节点 ' + text(node.virtual_ip, text(node.id)));
+      upgradeButton.disabled = !node.upgrade_supported;
+      upgradeButton.title = node.upgrade_supported ? '选择版本并提交节点升级' : '等待 A 报告升级支持；旧版 A 需要先手动更新';
+      upgradeButton.addEventListener('click', () => openUpgrade(node.id));
+      const platform = node.goos && node.goarch ? text(node.goos) + '/' + text(node.goarch) : '等待平台报告';
+      const progress = element('span', 'carrier-detail upgrade-progress', upgradeStatusText(node));
+      if (node.upgrade && node.upgrade.error) {
+        progress.append(document.createTextNode('：' + text(node.upgrade.error)));
+        progress.title = text(node.upgrade.error);
+      }
+      upgradeCell.append(buildVersion, element('span', 'carrier-detail mono', platform), progress, upgradeButton);
+      row.append(upgradeCell);
       fragment.append(row);
     }
     ui.nodeBody.replaceChildren(fragment);
@@ -147,7 +190,7 @@
   function renderEvents() {
     const filter = ui.eventFilter.value;
     const events = state.events.filter((event) => filter === 'all' ||
-      (filter === 'enrollment' ? ['joined', 'rejoined', 'rejected'].includes(event.type) : event.type === filter));
+      (filter === 'enrollment' ? ['joined', 'rejoined', 'rejected'].includes(event.type) : filter === 'ssh' ? ['ssh_updated', 'ssh_applied', 'ssh_error'].includes(event.type) : filter === 'upgrade' ? ['upgrade_queued', 'upgrade_applied', 'upgrade_error'].includes(event.type) : event.type === filter));
     const fragment = document.createDocumentFragment();
     for (const event of events) {
       const row = element('tr');
@@ -187,6 +230,8 @@
     renderSummary();
     renderNodes();
     renderEvents();
+    renderSSHDelivery();
+    renderUpgradeDelivery();
   }
 
   function schedulePoll() {
@@ -245,6 +290,185 @@
     }
   }
 
+
+  function deliveryText(node) {
+    const labels = { pending: '等待应用', applied: '已应用', error: '应用失败', unsupported: '需更新 A', offline: '节点离线' };
+    return labels[node.ssh_status] || (node.online ? '等待控制连接' : '节点离线');
+  }
+
+  function renderSSHDelivery() {
+    if (!editingNodeID || !state) return;
+    const node = state.nodes.find((item) => item.id === editingNodeID);
+    if (!node) return;
+    const policy = node.ssh || {};
+    const revision = count(policy.revision);
+    ui.sshRuntime.textContent = '运行账号：' + text(node.ssh_user, '等待节点报告') + '\n主机密钥：' + text(node.ssh_host_key_fingerprint, '首次启用后生成');
+    ui.sshDelivery.textContent = 'B 已保存版本 ' + revision + ' · ' + deliveryText(node) + (node.ssh_error ? '：' + text(node.ssh_error) : '') +
+      (revision !== editingRevision ? '。设置已在其他位置更新；当前输入保留，重新打开可载入新设置。' : '');
+  }
+
+  function openSSH(id) {
+    if (savingSSH || !state) return;
+    const node = state.nodes.find((item) => item.id === id);
+    if (!node) return;
+    const policy = node.ssh || {};
+    editingNodeID = id;
+    editingRevision = count(policy.revision);
+    ui.sshNode.textContent = text(node.virtual_ip) + ' · ' + text(node.name, text(node.id));
+    ui.sshEnabled.checked = Boolean(policy.enabled);
+    ui.sshPort.value = String(count(policy.port) || 22);
+    ui.sshKeys.value = Array.isArray(policy.authorized_keys) ? policy.authorized_keys.join('\n') : '';
+    ui.sshResult.textContent = '';
+    ui.sshResult.className = 'ssh-result';
+    renderSSHDelivery();
+    ui.sshEditor.showModal();
+    ui.sshEnabled.focus();
+  }
+
+  function closeSSH() {
+    if (savingSSH) return;
+    ui.sshEditor.close();
+    editingNodeID = null;
+  }
+
+  async function saveSSH(event) {
+    event.preventDefault();
+    if (savingSSH || !editingNodeID || !ui.sshForm.reportValidity()) return;
+    const port = Number(ui.sshPort.value);
+    const keys = ui.sshKeys.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || keys.length > 64 || (ui.sshEnabled.checked && !keys.length)) {
+      ui.sshResult.textContent = '请输入 1–65535 的端口；最多允许 64 把公钥，开启时至少需要一把。';
+      ui.sshResult.className = 'ssh-result is-error';
+      return;
+    }
+    savingSSH = true;
+    ui.sshSave.disabled = true;
+    ui.sshClose.disabled = true;
+    ui.sshCancel.disabled = true;
+    ui.sshResult.textContent = '正在保存并下发…';
+    ui.sshResult.className = 'ssh-result';
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch('api/nodes/' + encodeURIComponent(editingNodeID) + '/ssh', {
+        method: 'PUT', cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Crow-Request': '1' },
+        body: JSON.stringify({ enabled: ui.sshEnabled.checked, port, authorized_keys: keys }),
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || '保存失败：HTTP ' + response.status);
+      const saved = await response.json();
+      editingRevision = count(saved.revision);
+      const node = state && state.nodes.find((item) => item.id === editingNodeID);
+      if (node) { node.ssh = saved; node.ssh_status = 'pending'; node.ssh_error = ''; }
+      ui.sshResult.textContent = '已保存到 B，正在等待 A 确认。节点离线时将在重新连接后应用。';
+      render();
+      await refresh();
+    } catch (error) {
+      ui.sshResult.textContent = error && error.name === 'AbortError' ? '请求超时；B 可能已保存，请刷新确认后再试。输入已保留。' : (error instanceof Error ? error.message : '保存失败，输入已保留。');
+      ui.sshResult.className = 'ssh-result is-error';
+    } finally {
+      window.clearTimeout(timeout);
+      savingSSH = false;
+      ui.sshSave.disabled = false;
+      ui.sshClose.disabled = false;
+      ui.sshCancel.disabled = false;
+    }
+  }
+
+
+  function upgradeStatusText(node) {
+    const labels = { idle: '暂无升级任务', resolving: '解析版本中', pending: '等待节点下载', downloading: '下载中', prepared: '已就绪', restarting: '重启中', starting: '正在启动', applied: '已完成', error: '升级失败', failed: '升级失败', rolled_back: '已回退' };
+    const status = node.upgrade && node.upgrade.status;
+    return labels[status] || (status ? text(status) : '暂无升级任务');
+  }
+
+  function upgradeInProgress(node) {
+    return node.upgrade && ['resolving', 'pending', 'downloading', 'prepared', 'restarting', 'starting'].includes(node.upgrade.status);
+  }
+
+  function renderUpgradeDelivery() {
+    if (!upgradingNodeID || !state) return;
+    const node = state.nodes.find((item) => item.id === upgradingNodeID);
+    if (!node) return;
+    const upgrade = node.upgrade || {};
+    ui.upgradeRuntime.textContent = '当前版本：' + text(node.build_version, '等待节点报告') + '\n运行平台：' + (node.goos && node.goarch ? text(node.goos) + '/' + text(node.goarch) : '等待节点报告');
+    ui.upgradeDelivery.textContent = '任务状态：' + upgradeStatusText(node) + (upgrade.version ? ' · 目标 ' + text(upgrade.version) : '') +
+      (upgrade.error ? '：' + text(upgrade.error) : '') +
+      (date(upgrade.requested_at) ? ' · 提交于 ' + dateText(upgrade.requested_at) : '') +
+      (date(upgrade.completed_at) ? ' · 结束于 ' + dateText(upgrade.completed_at) : '') +
+      (!node.upgrade_supported ? '。等待 A 报告升级支持。' : !node.online ? '。节点离线，已排队任务将在重新连接后下发。' : '');
+    ui.upgradeSave.disabled = schedulingUpgrade || !node.upgrade_supported || Boolean(upgradeInProgress(node));
+    ui.upgradeSave.textContent = upgradeInProgress(node) ? '升级任务执行中' : '提交升级';
+  }
+
+  function openUpgrade(id) {
+    if (schedulingUpgrade || !state) return;
+    const node = state.nodes.find((item) => item.id === id);
+    if (!node || !node.upgrade_supported) return;
+    upgradingNodeID = id;
+    ui.upgradeNode.textContent = text(node.virtual_ip) + ' · ' + text(node.name, text(node.id));
+    ui.upgradeVersion.value = '';
+    ui.upgradeResult.textContent = '';
+    ui.upgradeResult.className = 'ssh-result';
+    renderUpgradeDelivery();
+    ui.upgradeEditor.showModal();
+    ui.upgradeVersion.focus();
+  }
+
+  function closeUpgrade() {
+    if (schedulingUpgrade) return;
+    ui.upgradeEditor.close();
+    upgradingNodeID = null;
+  }
+
+  async function scheduleUpgrade(event) {
+    event.preventDefault();
+    if (schedulingUpgrade || !upgradingNodeID || !ui.upgradeForm.reportValidity()) return;
+    const node = state && state.nodes.find((item) => item.id === upgradingNodeID);
+    if (!node || !node.upgrade_supported || upgradeInProgress(node)) return;
+    const version = ui.upgradeVersion.value.trim();
+    if (version && (version.length > 128 || !/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version))) {
+      ui.upgradeResult.textContent = '请输入有效版本标签，例如 v0.2.0 或 v0.2.0-rc.1；留空使用最新正式版本。';
+      ui.upgradeResult.className = 'ssh-result is-error';
+      return;
+    }
+    schedulingUpgrade = true;
+    ui.upgradeSave.disabled = true;
+    ui.upgradeClose.disabled = true;
+    ui.upgradeCancel.disabled = true;
+    ui.upgradeResult.className = 'ssh-result';
+    ui.upgradeResult.textContent = '正在提交升级任务…';
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch('api/nodes/' + encodeURIComponent(upgradingNodeID) + '/upgrade', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Crow-Request': '1' },
+        body: JSON.stringify({ version }),
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || '提交失败：HTTP ' + response.status);
+      ui.upgradeResult.textContent = 'B 已接收升级任务，进度将自动刷新。';
+      await refresh();
+    } catch (error) {
+      ui.upgradeResult.textContent = error && error.name === 'AbortError' ? '提交超时；任务可能已接收，请刷新状态后再试。' : (error instanceof Error ? error.message : '升级任务提交失败。');
+      ui.upgradeResult.className = 'ssh-result is-error';
+    } finally {
+      window.clearTimeout(timeout);
+      schedulingUpgrade = false;
+      renderUpgradeDelivery();
+      ui.upgradeClose.disabled = false;
+      ui.upgradeCancel.disabled = false;
+    }
+  }
+
+  ui.upgradeForm.addEventListener('submit', scheduleUpgrade);
+  ui.upgradeClose.addEventListener('click', closeUpgrade);
+  ui.upgradeCancel.addEventListener('click', closeUpgrade);
+  ui.upgradeEditor.addEventListener('cancel', (event) => { if (schedulingUpgrade) event.preventDefault(); else upgradingNodeID = null; });
+  ui.sshForm.addEventListener('submit', saveSSH);
+  ui.sshClose.addEventListener('click', closeSSH);
+  ui.sshCancel.addEventListener('click', closeSSH);
+  ui.sshEditor.addEventListener('cancel', (event) => { if (savingSSH) event.preventDefault(); else editingNodeID = null; });
   ui.refresh.addEventListener('click', refresh);
   ui.nodeSearch.addEventListener('input', () => { if (state) renderNodes(); });
   ui.nodeFilter.addEventListener('change', () => { if (state) renderNodes(); });

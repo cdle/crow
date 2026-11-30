@@ -91,6 +91,38 @@ def free_port():
         return conn.getsockname()[1]
 
 
+def checksum(data):
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xffff) + (total >> 16)
+    return (~total) & 0xffff
+
+
+def ping(host, timeout=4):
+    # Only this privileged B-side runner opens a raw socket. The A process
+    # remains UID 65534 with no capabilities and answers over its Crow stream.
+    body = os.urandom(36)
+    header = struct.pack("!BBHHH", 8, 0, 0, os.getpid() & 0xffff, 1)
+    packet = header[:2] + struct.pack("!H", checksum(header + body)) + header[4:] + body
+    deadline = time.monotonic() + timeout
+    with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as conn:
+        conn.sendto(packet, (host, 0))
+        while time.monotonic() < deadline:
+            conn.settimeout(deadline - time.monotonic())
+            try:
+                response, source = conn.recvfrom(65535)
+            except socket.timeout:
+                return False
+            length = (response[0] & 15) * 4
+            message = response[length:]
+            if source[0] == host and len(message) >= 8 and message[:2] == b"\0\0" \
+                    and message[4:] == packet[4:] and checksum(message) == 0:
+                return True
+    return False
+
+
 class Echo:
     def __init__(self, host, udp=False, banner=b""):
         self.socket = socket.socket(type=socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
@@ -250,6 +282,8 @@ def run_inner(binary):
                     conn.sendall(b"ready")
                     return read_exact(conn, 5) == b"ready"
             wait_for(probe)
+            assert ping(client_vip), "online A did not answer ICMP Echo through Crow"
+            assert not ping(str(network[-3])), "unallocated VIP answered ICMP Echo"
             payload = bytes(range(256)) * 256
             def reverse(_):
                 verify_tcp(socket.create_connection((client_vip, a_tcp.port), timeout=5), payload)
@@ -277,12 +311,14 @@ def run_inner(binary):
                     assert received == request, (received, request)
 
             stop(a_process)
+            assert not ping(client_vip), "offline A still answered ICMP Echo"
             stop(b_process)
             check_cleanup()
             b_process, a_process = start("server"), start("client")
             assert wait_for(registration) == (client_id, client_vip)
             check_route(client_vip)
             wait_for(probe)
+            assert ping(client_vip), "restarted A did not answer ICMP Echo"
             verify_tcp(socket.create_connection((client_vip, a_tcp.port), timeout=5), payload)
             forward, _ = socks_connect(socks_port, server_vip, b_tcp.port)
             verify_tcp(forward, payload)
@@ -306,6 +342,8 @@ def run_inner(binary):
                 "reverse_tcp_streams": 24, "payload_bytes_each": len(payload),
                 "reverse_udp": True, "forward_socks_tcp_udp": True,
                 "tls": True, "server_first": True, "empty_udp": True,
+                "icmp_echo_online": True, "icmp_echo_offline_silent": True,
+                "icmp_echo_unallocated_silent": True, "icmp_echo_after_restart": True,
                 "sigterm_cleanup": True,
             }, indent=2))
         except Exception:

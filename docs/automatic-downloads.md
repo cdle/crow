@@ -83,4 +83,4 @@ launchctl print gui/$(id -u)/org.cdle.crow.publisher
 `/var/lib/crow/identity.state.json`；不要复制已生成的身份到另一台 A。
 已有配置会在安装前保存到 `/var/backups/crow/client-before-install-*`。
 
-这里的自动更新负责构建并发布下载包；已经安装的 A 需要重新下载并运行安装脚本升级。
+这里的自动下载发布器负责生成部署包；它不是已安装 A 的远程升级器。已支持升级的 A 可由 B 面板直接选择 GitHub release，流程和回滚见 [远程升级](upgrades.md)。尚未支持控制协议的旧 A 仍需重新下载并运行安装脚本一次。

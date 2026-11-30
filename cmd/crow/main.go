@@ -19,6 +19,7 @@ import (
 	"crow/internal/socks"
 	"crow/internal/tun"
 	"crow/internal/tunnel"
+	"crow/internal/upgrade"
 	"crow/internal/wire"
 
 	N "github.com/sagernet/sing/common/network"
@@ -28,6 +29,9 @@ var version = "dev"
 
 func main() {
 	if err := execute(os.Args[1:], os.Stdout); err != nil {
+		if errors.Is(err, upgrade.ErrRestart) {
+			os.Exit(upgrade.RestartExitCode)
+		}
 		fmt.Fprintln(os.Stderr, "crow:", err)
 		os.Exit(1)
 	}
@@ -51,13 +55,14 @@ func execute(args []string, out io.Writer) error {
 		id[8] = (id[8] & 0x3f) | 0x80
 		fmt.Fprintln(out, id.String())
 		return nil
-	case "run", "check":
+	case "run", "check", "worker":
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
 	path := flags.String("config", "", "configuration JSON file")
+	base := flags.String("base", "", "stable launcher executable (internal worker only)")
 	debug := flags.Bool("debug", false, "enable debug logging")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -86,6 +91,22 @@ func execute(args []string, out io.Writer) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] == "worker" {
+		if cfg.Mode != "client" || *base == "" {
+			return errors.New("worker requires client configuration and stable -base executable")
+		}
+		cfg.UpgradeEnabled = true
+		cfg.BaseExecutable = *base
+	} else if *base != "" {
+		return errors.New("-base is reserved for worker")
+	}
+	if args[0] == "run" && cfg.Mode == "client" {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return upgrade.Supervise(ctx, cfg.StateFile+".updates", executable, version, cfg.ConfigPath, *debug, out, os.Stderr, log)
+	}
 	return run(ctx, cfg, log)
 }
 
@@ -126,10 +147,14 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	if cfg.TUN.Enabled {
 		network := netip.MustParsePrefix(cfg.Network)
+		var echo func(context.Context, netip.Addr, []byte) ([]byte, error)
+		if server, ok := dialer.(*tunnel.Server); ok {
+			echo = server.Echo
+		}
 		device, err := tun.Start(ctx, tun.Options{
 			Name: cfg.TUN.Name, Address: netip.MustParsePrefix(cfg.TUN.Address),
 			Network: network,
-			MTU:     cfg.TUN.MTU, Logger: log, Dialer: dialer,
+			MTU:     cfg.TUN.MTU, Logger: log, Dialer: dialer, Echo: echo,
 		})
 		if err != nil {
 			return err

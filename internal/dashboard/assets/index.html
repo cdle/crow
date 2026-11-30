@@ -17,7 +17,7 @@
         <span class="brand-mark" aria-hidden="true">C</span>
         <span class="brand-word">crow<span class="brand-separator">/</span><span class="brand-role">B 控制面板</span></span>
       </a>
-      <div class="header-right"><span class="readonly"><span aria-hidden="true">◈</span> 只读面板</span><span class="version" id="version">载入中</span></div>
+      <div class="header-right"><span class="readonly"><span aria-hidden="true">◈</span> 节点控制</span><span class="version" id="version">载入中</span></div>
     </header>
 
     <main>
@@ -25,7 +25,7 @@
         <div>
           <p class="eyebrow">RELAY OVERVIEW</p>
           <h1 id="page-title">每个连接，都看得见。</h1>
-          <p class="intro-copy">查看节点状态与加入记录，掌握 B 端当前的连接情况。</p>
+          <p class="intro-copy">查看节点与加入记录，管理 A 端 SSH 和版本升级。</p>
         </div>
         <div class="sync-area">
           <button type="button" class="refresh-button" id="refresh-button"><span class="refresh-symbol" aria-hidden="true">↻</span><span id="refresh-label">立即刷新</span></button>
@@ -55,7 +55,7 @@
           </div>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="节点列表，可横向滚动">
-          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th></tr></thead><tbody id="node-body"></tbody></table>
+          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th><th scope="col">SSH</th><th scope="col">版本 / 升级</th></tr></thead><tbody id="node-body"></tbody></table>
         </div>
         <div class="empty-state" id="node-empty"><span class="empty-mark" aria-hidden="true">⌁</span><p class="empty-title" id="node-empty-title">正在读取节点</p><p id="node-empty-copy">连接状态载入后会显示在这里。</p></div>
         <div class="table-footer"><span id="node-summary">正在读取节点列表</span><span>在线状态依据当前 carrier 连接</span></div>
@@ -64,7 +64,7 @@
       <section class="panel events-panel" id="events" aria-labelledby="events-heading">
         <div class="panel-header">
           <div><div class="section-title"><h2 id="events-heading">加入日志</h2><span class="count-badge" id="event-list-count">0</span></div><p class="section-description">加入、认证及上下线记录，最新的记录显示在前。</p></div>
-          <div class="event-controls"><label class="sr-only" for="event-filter">日志类型</label><select id="event-filter"><option value="all">全部日志</option><option value="enrollment">加入与认证</option><option value="joined">首次加入</option><option value="rejoined">再次加入</option><option value="rejected">加入被拒</option><option value="online">节点上线</option><option value="offline">节点离线</option></select></div>
+          <div class="event-controls"><label class="sr-only" for="event-filter">日志类型</label><select id="event-filter"><option value="all">全部日志</option><option value="enrollment">加入与认证</option><option value="joined">首次加入</option><option value="rejoined">再次加入</option><option value="rejected">加入被拒</option><option value="online">节点上线</option><option value="offline">节点离线</option><option value="ssh">SSH 设置</option><option value="upgrade">节点升级</option></select></div>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="加入日志，可横向滚动">
           <table class="event-table"><thead><tr><th scope="col">时间</th><th scope="col">事件</th><th scope="col">节点</th><th scope="col">来源</th><th scope="col">详情</th></tr></thead><tbody id="event-body"></tbody></table>
@@ -74,7 +74,34 @@
       </section>
     </main>
 
-    <footer class="page-footer"><span>CROW <span class="footer-divider">/</span> Central relay</span><span>此面板仅显示状态，不修改节点或网络配置。</span></footer>
+    <footer class="page-footer"><span>CROW <span class="footer-divider">/</span> Central relay</span><span>SSH 默认关闭，仅经 Crow 虚拟网络提供访问。</span></footer>
   </div>
+  <dialog id="ssh-editor" class="ssh-editor" aria-labelledby="ssh-editor-title" aria-describedby="ssh-editor-copy">
+    <form id="ssh-form">
+      <div class="ssh-dialog-heading"><h2 id="ssh-editor-title">节点 SSH 设置</h2><button type="button" id="ssh-close" class="ssh-close" aria-label="关闭设置">×</button></div>
+      <p id="ssh-editor-node" class="mono ssh-node-label"></p>
+      <p id="ssh-editor-copy" class="ssh-copy">SSH 默认关闭。开启后仅通过节点的 Crow 虚拟 IP 访问，使用公钥认证，以 Crow A 的运行用户执行命令。</p>
+      <label class="ssh-switch"><input id="ssh-enabled" type="checkbox"> 开启内置 SSH</label>
+      <label class="ssh-field" for="ssh-port">虚拟监听端口<input id="ssh-port" type="number" min="1" max="65535" step="1" value="22" required inputmode="numeric"></label>
+      <label class="ssh-field" for="ssh-keys">受信任公钥（每行一把，最多 64 把）<textarea id="ssh-keys" rows="7" spellcheck="false" autocomplete="off" placeholder="ssh-ed25519 AAAA…"></textarea></label>
+      <p class="ssh-copy">开启前至少添加一把公钥。仅支持普通公钥，不支持 authorized_keys 选项或证书。更新设置会中断已有 SSH 会话。</p>
+      <p id="ssh-runtime" class="ssh-delivery mono"></p>
+      <p id="ssh-delivery" class="ssh-delivery" aria-live="polite"></p><p id="ssh-result" class="ssh-result" role="status" aria-live="polite"></p>
+      <div class="ssh-actions"><button type="button" id="ssh-cancel" class="ssh-secondary">取消</button><button type="submit" id="ssh-save" class="ssh-primary">保存并下发</button></div>
+    </form>
+  </dialog>
+  <dialog id="upgrade-editor" class="ssh-editor" aria-labelledby="upgrade-editor-title" aria-describedby="upgrade-editor-copy">
+    <form id="upgrade-form">
+      <div class="ssh-dialog-heading"><h2 id="upgrade-editor-title">升级节点</h2><button type="button" id="upgrade-close" class="ssh-close" aria-label="关闭升级设置">×</button></div>
+      <p id="upgrade-node" class="mono ssh-node-label"></p>
+      <p id="upgrade-runtime" class="ssh-delivery mono"></p>
+      <p id="upgrade-editor-copy" class="ssh-copy">从项目的 GitHub Releases 获取 GitHub Actions 构建的安装包。升级会重启 A 并中断该节点的现有连接，UUID 和配置会保留。</p>
+      <label class="ssh-field" for="upgrade-version">目标版本标签<input id="upgrade-version" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="留空使用最新正式版本"></label>
+      <p class="ssh-copy">可填写发布标签，例如 v0.2.0。提交后由 B 解析版本并安排升级，A 下载并校验安装包；离线节点将在重新连接后接收任务。</p>
+      <p id="upgrade-delivery" class="ssh-delivery" aria-live="polite"></p>
+      <p id="upgrade-result" class="ssh-result" role="status" aria-live="polite"></p>
+      <div class="ssh-actions"><button type="button" id="upgrade-cancel" class="ssh-secondary">关闭</button><button type="submit" id="upgrade-save" class="ssh-primary">提交升级</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

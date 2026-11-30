@@ -10,6 +10,7 @@ Group=crow
 StateDirectory=crow
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/crow
+Environment=SHELL=/bin/sh
 ExecStartPre=/opt/crow/crow check -config /etc/crow/client.json
 ExecStart=/opt/crow/crow run -config /etc/crow/client.json
 Restart=on-failure

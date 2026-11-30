@@ -74,6 +74,7 @@ func start(parent context.Context, options Options) (io.Closer, error) {
 		_ = unix.Close(tunFD)
 		return nil, fmt.Errorf("wrap TUN descriptor: %w", err)
 	}
+	tunDevice = withEcho(ctx, tunDevice, options)
 	d.tun = tunDevice
 	link, err := netlink.LinkByName(options.Name)
 	if err != nil {
@@ -313,8 +314,9 @@ type flowHandler struct {
 }
 
 // JudgeFlow also prevents an unexpected route added by another program from
-// turning this interface into a general packet forwarding service. ICMP is
-// rejected rather than answered locally as if the remote peer were reachable.
+// turning this interface into a general packet forwarding service. Echo is
+// intercepted before this point only when an Echo callback is configured;
+// other ICMP is rejected rather than answered locally for an offline peer.
 func (h *flowHandler) JudgeFlow(protocol uint8, _ netip.AddrPort, destination netip.AddrPort, _ []byte) ST.FlowVerdict {
 	_, exists := h.routes[destination.Addr()]
 	if h.network.IsValid() {

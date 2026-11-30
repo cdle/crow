@@ -1,8 +1,9 @@
-// Package dashboard provides the authenticated, read-only B control panel.
+// Package dashboard provides the authenticated B control panel.
 package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,26 +23,37 @@ const maximumStateBytes = 32 << 20
 
 // Options does not expose the join key or either TLS private key to the panel.
 type Options struct {
-	StateFile string
-	Password  string
-	Version   string
-	Network   string
-	VirtualIP string
-	Logger    *slog.Logger
+	StateFile      string
+	Password       string
+	Version        string
+	Network        string
+	VirtualIP      string
+	Logger         *slog.Logger
+	RequestUpgrade func(context.Context, string, string) error
 }
 
 type Node struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	VirtualIP       string     `json:"virtual_ip"`
-	RemoteAddr      string     `json:"remote_addr"`
-	Online          bool       `json:"online"`
-	ForwardCarriers int        `json:"forward_carriers"`
-	ReverseCarriers int        `json:"reverse_carriers"`
-	FirstSeen       time.Time  `json:"first_seen"`
-	LastSeen        time.Time  `json:"last_seen"`
-	ConnectedAt     *time.Time `json:"connected_at,omitempty"`
-	DisconnectedAt  *time.Time `json:"disconnected_at,omitempty"`
+	BuildVersion          string       `json:"build_version,omitempty"`
+	GOOS                  string       `json:"goos,omitempty"`
+	GOARCH                string       `json:"goarch,omitempty"`
+	UpgradeSupported      bool         `json:"upgrade_supported"`
+	Upgrade               UpgradeState `json:"upgrade"`
+	ID                    string       `json:"id"`
+	Name                  string       `json:"name"`
+	VirtualIP             string       `json:"virtual_ip"`
+	RemoteAddr            string       `json:"remote_addr"`
+	Online                bool         `json:"online"`
+	ForwardCarriers       int          `json:"forward_carriers"`
+	ReverseCarriers       int          `json:"reverse_carriers"`
+	FirstSeen             time.Time    `json:"first_seen"`
+	LastSeen              time.Time    `json:"last_seen"`
+	ConnectedAt           *time.Time   `json:"connected_at,omitempty"`
+	DisconnectedAt        *time.Time   `json:"disconnected_at,omitempty"`
+	SSH                   SSHPolicy    `json:"ssh"`
+	SSHStatus             string       `json:"ssh_status"`
+	SSHError              string       `json:"ssh_error,omitempty"`
+	SSHHostKeyFingerprint string       `json:"ssh_host_key_fingerprint,omitempty"`
+	SSHUser               string       `json:"ssh_user,omitempty"`
 }
 
 type Event struct {
@@ -92,6 +104,8 @@ type Monitor struct {
 	stop       chan struct{}
 	done       chan struct{}
 	closeOnce  sync.Once
+	persistMu  sync.Mutex
+	sshChanges chan struct{}
 }
 
 func New(options Options) (*Monitor, error) {
@@ -102,7 +116,7 @@ func New(options Options) (*Monitor, error) {
 		options.Logger = slog.Default()
 	}
 	m := &Monitor{options: options, startedAt: time.Now().UTC(), nodes: make(map[string]*Node),
-		events: make([]Event, 0), dirty: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+		events: make([]Event, 0), dirty: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), sshChanges: make(chan struct{}, 1)}
 	if options.StateFile != "" {
 		if err := m.load(); err != nil {
 			return nil, err
@@ -148,12 +162,24 @@ func (m *Monitor) load() error {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return errors.New("dashboard history must contain one JSON object")
 	}
-	if state.Version != 1 || state.Nodes == nil || state.Events == nil {
+	if (state.Version != 1 && state.Version != 2) || state.Nodes == nil || state.Events == nil {
 		return errors.New("invalid dashboard history version or collections")
 	}
 	for _, node := range state.Nodes {
 		if node.ID == "" || m.nodes[node.ID] != nil {
 			return errors.New("invalid or duplicate dashboard node identity")
+		}
+		policy, err := normalizeSSHPolicy(node.SSH)
+		if err != nil {
+			return fmt.Errorf("invalid persisted SSH policy: %w", err)
+		}
+		node.SSH, node.SSHStatus, node.SSHError = policy, "offline", ""
+		node.SSHHostKeyFingerprint, node.SSHUser = "", ""
+		node.BuildVersion, node.GOOS, node.GOARCH = "", "", ""
+		node.UpgradeSupported = false
+		if node.Upgrade.Status == "resolving" {
+			node.Upgrade.Status = "error"
+			node.Upgrade.Error = "B 在解析版本期间重启，请重新发起升级"
 		}
 		node.Online = false
 		node.ForwardCarriers, node.ReverseCarriers = 0, 0
@@ -175,7 +201,7 @@ func (m *Monitor) load() error {
 func (m *Monitor) nodeLocked(id, name, virtualIP, remoteAddr string) *Node {
 	n := m.nodes[id]
 	if n == nil {
-		n = &Node{ID: id}
+		n = &Node{ID: id, SSH: SSHPolicy{Port: 22, AuthorizedKeys: []string{}}, SSHStatus: "offline", Upgrade: UpgradeState{Status: "idle"}}
 		m.nodes[id] = n
 	}
 	if name != "" {
@@ -325,6 +351,8 @@ func (m *Monitor) Connect(id, name, virtualIP, remoteAddr, kind string) func() {
 
 func copyNode(n *Node) Node {
 	copy := *n
+	copy.Upgrade = copyUpgrade(n.Upgrade)
+	copy.SSH = copySSHPolicy(n.SSH)
 	if n.ConnectedAt != nil {
 		value := *n.ConnectedAt
 		copy.ConnectedAt = &value
@@ -376,12 +404,20 @@ func (m *Monitor) Snapshot() Status {
 }
 
 func (m *Monitor) persist() error {
+	m.persistMu.Lock()
+	defer m.persistMu.Unlock()
+	m.mu.RLock()
+	state := diskState{Version: 2, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...)}
+	m.mu.RUnlock()
+	return m.persistState(state)
+}
+
+// persistState runs under persistMu, keeping background snapshots from replacing
+// a newer synchronous configuration transaction.
+func (m *Monitor) persistState(state diskState) error {
 	if m.options.StateFile == "" {
 		return nil
 	}
-	m.mu.RLock()
-	state := diskState{Version: 1, Nodes: m.nodesLocked(), Events: append([]Event{}, m.events...)}
-	m.mu.RUnlock()
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("encode dashboard history: %w", err)
@@ -410,6 +446,14 @@ func (m *Monitor) persist() error {
 	}
 	if err := os.Rename(temporary, m.options.StateFile); err != nil {
 		return fmt.Errorf("replace dashboard history: %w", err)
+	}
+	directoryFile, err := os.Open(directory)
+	if err != nil {
+		return fmt.Errorf("open dashboard directory: %w", err)
+	}
+	defer directoryFile.Close()
+	if err := directoryFile.Sync(); err != nil {
+		return fmt.Errorf("sync dashboard directory: %w", err)
 	}
 	return nil
 }

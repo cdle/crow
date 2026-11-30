@@ -5,6 +5,8 @@ package tun
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +24,54 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	"golang.org/x/sys/unix"
 )
+
+func pingEcho(network, destination string, timeout time.Duration) error {
+	conn, err := net.DialTimeout(network, destination, timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	message := append([]byte{8, 0, 0, 0, 0x12, 0x34, 0, 1}, []byte("crow-peer-echo")...)
+	ipv6 := strings.HasPrefix(network, "ip6:")
+	source := netip.Addr{}
+	dest := netip.MustParseAddr(destination)
+	if ipv6 {
+		message[0] = 128
+		source, err = netip.ParseAddr(conn.LocalAddr().String())
+		if err != nil {
+			return err
+		}
+		binary.BigEndian.PutUint16(message[2:4], icmp6Checksum(source, dest, message))
+	} else {
+		binary.BigEndian.PutUint16(message[2:4], internetChecksum(message))
+	}
+	if _, err := conn.Write(message); err != nil {
+		return err
+	}
+	reply := make([]byte, 65535)
+	n, err := conn.Read(reply)
+	if err != nil {
+		return err
+	}
+	if n >= 20 && reply[0]>>4 == 4 {
+		headerLength := int(reply[0]&15) * 4
+		if headerLength < 20 || headerLength > n || internetChecksum(reply[:headerLength]) != 0 {
+			return errors.New("invalid IPv4 Echo Reply header")
+		}
+		reply, n = reply[headerLength:], n-headerLength
+	}
+	validType, validChecksum := byte(0), internetChecksum(reply[:n]) == 0
+	if ipv6 {
+		validType, validChecksum = 129, icmp6Checksum(dest, source, reply[:n]) == 0
+	}
+	if n != len(message) || reply[0] != validType || reply[1] != 0 || !validChecksum || !bytes.Equal(reply[4:n], message[4:]) {
+		return fmt.Errorf("invalid ICMP Echo Reply: %x", reply[:n])
+	}
+	return nil
+}
 
 func TestFlowFilter(t *testing.T) {
 	vip := netip.MustParseAddr("10.203.0.2")
@@ -159,6 +210,21 @@ func TestTUNIntegration(t *testing.T) {
 	options := testOptions()
 	options.Dialer = testMapDialer{}
 	options.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	var echoAvailable atomic.Bool
+	echoAvailable.Store(true)
+	var echoCalls atomic.Int32
+	options.Echo = func(ctx context.Context, destination netip.Addr, body []byte) ([]byte, error) {
+		echoCalls.Add(1)
+		if destination != netip.MustParseAddr("10.203.0.2") || !echoAvailable.Load() {
+			return nil, errors.New("peer offline")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+			return body, nil
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	device, err := Start(ctx, options)
@@ -206,6 +272,25 @@ func TestTUNIntegration(t *testing.T) {
 		}
 		if !bytes.Equal(reply[:n], payload) {
 			t.Fatal("UDP datagram differs")
+		}
+	})
+	t.Run("echo-waits-for-peer", func(t *testing.T) {
+		started := time.Now()
+		if err := pingEcho("ip4:icmp", "10.203.0.2", 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) < 50*time.Millisecond || echoCalls.Load() != 1 {
+			t.Fatal("Echo Reply did not wait for the peer's response")
+		}
+	})
+	t.Run("echo-offline-does-not-answer", func(t *testing.T) {
+		echoAvailable.Store(false)
+		defer echoAvailable.Store(true)
+		if err := pingEcho("ip4:icmp", "10.203.0.2", 200*time.Millisecond); err == nil {
+			t.Fatal("offline peer unexpectedly answered ping")
+		}
+		if echoCalls.Load() != 2 {
+			t.Fatal("offline ping did not reach the callback")
 		}
 	})
 	t.Run("no-subnet-or-default-route", func(t *testing.T) {
@@ -297,6 +382,40 @@ func TestTUNIntegration(t *testing.T) {
 		}
 		if _, err := net.InterfaceByName(networkOptions.Name); err == nil {
 			t.Fatal("network mode interface remains after close")
+		}
+	})
+	t.Run("ipv6-echo-waits-for-peer", func(t *testing.T) {
+		options := options
+		options.Address = netip.MustParsePrefix("fd42:253:240::fe/128")
+		options.Network = netip.MustParsePrefix("fd42:253:240::/64")
+		options.Routes = nil
+		var calls atomic.Int32
+		options.Echo = func(ctx context.Context, destination netip.Addr, body []byte) ([]byte, error) {
+			calls.Add(1)
+			if destination != netip.MustParseAddr("fd42:253:240::2") {
+				return nil, errors.New("peer offline")
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(25 * time.Millisecond):
+				return body, nil
+			}
+		}
+		device, err := Start(context.Background(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer device.Close()
+		started := time.Now()
+		if err := pingEcho("ip6:ipv6-icmp", "fd42:253:240::2", 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) < 25*time.Millisecond || calls.Load() != 1 {
+			t.Fatal("IPv6 Echo Reply did not wait for peer")
+		}
+		if err := pingEcho("ip6:ipv6-icmp", "fd42:253:240::3", 200*time.Millisecond); err == nil {
+			t.Fatal("unallocated IPv6 address answered ping")
 		}
 	})
 	for _, tc := range []struct {

@@ -13,7 +13,9 @@ import (
 
 	"crow/internal/config"
 	"crow/internal/netx"
+	"crow/internal/sshserver"
 	"crow/internal/state"
+	"crow/internal/upgrade"
 	"crow/internal/wire"
 
 	mux "github.com/sagernet/sing-mux"
@@ -29,6 +31,9 @@ type Client struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	closeOnce sync.Once
+	ssh       *sshserver.Server
+	controlMu sync.Mutex
+	upgrade   *upgrade.Agent
 }
 
 func NewClient(cfg config.Config, log *slog.Logger) (*Client, error) {
@@ -58,6 +63,23 @@ func NewClient(cfg config.Config, log *slog.Logger) (*Client, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{cfg: cfg, log: log, ctx: ctx, cancel: cancel}
+	hostKeyPath := cfg.StateFile + ".ssh_host_key"
+	if cfg.StateFile == "" {
+		hostKeyPath = "crow-client.state.json.ssh_host_key"
+	}
+	c.ssh, err = sshserver.New(hostKeyPath, log)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if cfg.UpgradeEnabled {
+		c.upgrade, err = upgrade.NewAgent(cfg.StateFile+".updates", cfg.BaseExecutable, cfg.BuildVersion, cfg.ConfigPath)
+		if err != nil {
+			cancel()
+			c.ssh.Close()
+			return nil, err
+		}
+	}
 	c.carrier = &carrierDialer{server: cfg.Server, uuid: id, tls: tlsConfig, stats: &c.stats, joinKey: cfg.JoinKey}
 	c.forward, err = mux.NewClient(mux.Options{
 		Dialer: c.carrier, Logger: netx.Logger(log), Protocol: "h2mux",
@@ -65,6 +87,7 @@ func NewClient(cfg config.Config, log *slog.Logger) (*Client, error) {
 	})
 	if err != nil {
 		cancel()
+		c.ssh.Close()
 		return nil, err
 	}
 	return c, nil
@@ -74,6 +97,7 @@ func (c *Client) Stats() Stats { return c.stats.snapshot() }
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
+		c.ssh.Close()
 		c.forward.Close()
 	})
 	return nil
@@ -147,6 +171,12 @@ func (c *Client) Run(ctx context.Context) error {
 	<-ctx.Done()
 	c.Close()
 	wg.Wait()
+	if c.upgrade != nil {
+		c.upgrade.Wait()
+		if c.upgrade.RestartRequested() {
+			return upgrade.ErrRestart
+		}
+	}
 	return nil
 }
 
@@ -169,7 +199,7 @@ func (c *Client) reverse(ctx context.Context) error {
 	dialer := &netx.Direct{Mapping: netx.Mapping{
 		Virtual: ip, Target: netip.MustParseAddr(c.cfg.TargetHost), Only: true,
 	}}
-	service, err := newService(dialer, c.log)
+	service, err := newService(&clientReverseDialer{client: c, direct: dialer, ip: ip}, c.log)
 	if err != nil {
 		return err
 	}

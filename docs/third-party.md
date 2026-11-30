@@ -11,6 +11,8 @@ Crow 复用已有的 Go 网络组件，具体版本以 `go.mod` 和 `go.sum` 为
 | `github.com/sagernet/sing-tun` | Linux TUN 接口及网络栈 | GPL-3.0-or-later |
 | `github.com/sagernet/netlink` | Linux 接口地址和路由管理 | Apache-2.0 |
 | `golang.org/x/sys` | 平台系统调用和常量 | BSD-3-Clause |
+| `golang.org/x/crypto` | SSH 协议、密钥解析和加密原语 | BSD-3-Clause |
+| `github.com/creack/pty` | Unix SSH PTY 会话 | MIT |
 
 上游版权和许可证保留在 Go 模块源码中。分发包含这些依赖的二进制时，应同时履行适用的 GPL 源代码提供义务。Crow 自身使用 GPL-3.0-or-later，完整文本见项目根目录的 `LICENSE`。
 

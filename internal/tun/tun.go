@@ -26,6 +26,11 @@ type Options struct {
 	MTU     int
 	Logger  *slog.Logger
 	Dialer  N.Dialer
+	// Echo round-trips an ICMP Echo body (identifier, sequence, and data) to
+	// the destination peer. Return the unchanged body only after the peer has
+	// answered; errors and timeouts produce no local Echo Reply. The callback
+	// must honor ctx cancellation. A nil callback disables peer ping support.
+	Echo func(ctx context.Context, destination netip.Addr, body []byte) ([]byte, error)
 }
 
 var (

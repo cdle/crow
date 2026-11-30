@@ -6,6 +6,8 @@ Crow 让多台没有 `NET_ADMIN` 权限、位于 NAT 后面的机器 A，通过�
 - **A → B：** A 上的应用使用本机免密 SOCKS5，访问 B 或 B 能连接的目标。
 - **A1 → A2：** A1 使用本机 SOCKS5 访问 A2 的虚拟 IP，流量经过 `A1 → B → A2`。
 - **复用：** 使用 VLESS v0、TLS 和 SagerNet `h2mux`。两个方向分别使用复用会话，底层连接均由 A 主动建立。
+- **诊断与运维：** B 可对已分配 VIP 发起真实 ICMP Echo 往返；A 还可在虚拟端口提供默认关闭的内置 SSH，并由 B 面板安全下发策略。
+- **远程升级：** B 可从公开 GitHub release 选择版本，A 校验、烟测并在未获确认时自动回滚。
 
 反向注册是 Crow 的协议扩展。Crow 没有把 Xray Mux.Cool 当成 h2mux，也不宣称兼容 Xray 的反向代理。协议边界见 [协议说明](docs/protocol.md)。
 
@@ -141,7 +143,8 @@ Linux TUN 测试应在隔离的网络命名空间中运行，避免测试改变�
 - [实际验证记录](docs/validation.md)
 - [三机部署与观测](docs/deployment-2026-11-29.md)
 - [A 端自动编译与下载](docs/automatic-downloads.md)
-- [B 控制面板与加入日志](docs/dashboard.md)
+- [B 控制面板、SSH 与远程升级](docs/dashboard.md)
+- [远程升级流程](docs/upgrades.md)
 - [tlite 传输证书和本次 TLS 排查](docs/tls-2026-11-30.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全报告](SECURITY.md)
