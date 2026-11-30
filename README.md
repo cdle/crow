@@ -131,7 +131,7 @@ make fmt-check
 
 Linux TUN 测试应在隔离的网络命名空间中运行，避免测试改变宿主机路由。有关测试入口和约束见 [CONTRIBUTING.md](CONTRIBUTING.md)。不能用 `ping` 替代实际 TCP/UDP 服务验证。
 
-项目没有预设公开仓库地址或自动发布制品。集成测试在临时、隔离的 Linux 环境运行，不安装常驻服务。GitHub Actions 工作流用于仓库发布后的测试。
+源码仓库为 `cdle/crow`。Linux amd64 A 端部署包可由 a1708 自动检测 GitHub 变更、编译并发布到 tlite；见[自动下载与 singleflight](docs/automatic-downloads.md)。集成测试在临时、隔离的 Linux 环境运行，不安装常驻服务。
 
 ## 文档
 
@@ -140,6 +140,7 @@ Linux TUN 测试应在隔离的网络命名空间中运行，避免测试改变�
 - [依赖与许可证](docs/third-party.md)
 - [实际验证记录](docs/validation.md)
 - [三机部署与观测](docs/deployment-2026-11-29.md)
+- [A 端自动编译与下载](docs/automatic-downloads.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全报告](SECURITY.md)
 
