@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"crow/internal/wire"
@@ -48,26 +49,36 @@ type Reconnect struct {
 	MaxDelayMS int `json:"max_delay_ms"`
 }
 
+// Dashboard is a read-only local management endpoint. Put an authenticated TLS
+// reverse proxy in front of it when accessing it from another host.
+type Dashboard struct {
+	Listen       string `json:"listen,omitempty"`
+	PasswordFile string `json:"credential_file,omitempty"`
+	StateFile    string `json:"state_file,omitempty"`
+}
+
 // DefaultNetwork avoids Tailscale's CGNAT range and common EasyTier defaults.
 // Administrators can select another network on B; OS route checks still apply.
 const DefaultNetwork = "10.253.240.0/24"
 
 type Config struct {
-	Mode        string    `json:"mode"`
-	Server      string    `json:"server,omitempty"`
-	Listen      string    `json:"listen,omitempty"`
-	UUID        string    `json:"uuid,omitempty"`
-	StateFile   string    `json:"state_file,omitempty"`
-	JoinKey     string    `json:"join_key,omitempty"`
-	SocksListen string    `json:"socks_listen,omitempty"`
-	Network     string    `json:"network,omitempty"`
-	VirtualIP   string    `json:"virtual_ip,omitempty"`
-	TargetHost  string    `json:"target_host,omitempty"`
-	TLS         TLS       `json:"tls"`
-	Peers       []Peer    `json:"peers,omitempty"`
-	TUN         TUN       `json:"tun,omitempty"`
-	Mux         Mux       `json:"mux,omitempty"`
-	Reconnect   Reconnect `json:"reconnect,omitempty"`
+	Mode         string    `json:"mode"`
+	Server       string    `json:"server,omitempty"`
+	Listen       string    `json:"listen,omitempty"`
+	UUID         string    `json:"uuid,omitempty"`
+	StateFile    string    `json:"state_file,omitempty"`
+	JoinKey      string    `json:"join_key,omitempty"`
+	SocksListen  string    `json:"socks_listen,omitempty"`
+	Network      string    `json:"network,omitempty"`
+	VirtualIP    string    `json:"virtual_ip,omitempty"`
+	TargetHost   string    `json:"target_host,omitempty"`
+	TLS          TLS       `json:"tls"`
+	Peers        []Peer    `json:"peers,omitempty"`
+	TUN          TUN       `json:"tun,omitempty"`
+	Mux          Mux       `json:"mux,omitempty"`
+	Reconnect    Reconnect `json:"reconnect,omitempty"`
+	Dashboard    Dashboard `json:"dashboard,omitempty"`
+	BuildVersion string    `json:"-"`
 }
 
 func Load(path string) (Config, error) {
@@ -94,6 +105,11 @@ func Load(path string) (Config, error) {
 		c.StateFile = absolutePath + ".state.json"
 	} else if !filepath.IsAbs(c.StateFile) {
 		c.StateFile = filepath.Join(filepath.Dir(absolutePath), c.StateFile)
+	}
+	for _, path := range []*string{&c.Dashboard.PasswordFile, &c.Dashboard.StateFile} {
+		if *path != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(filepath.Dir(absolutePath), *path)
+		}
 	}
 	c.Defaults()
 	return c, c.Validate()
@@ -153,6 +169,9 @@ func (c *Config) Defaults() {
 	if c.TUN.MTU == 0 {
 		c.TUN.MTU = 1400
 	}
+	if c.Dashboard.Listen != "" && c.Dashboard.StateFile == "" && c.StateFile != "" {
+		c.Dashboard.StateFile = c.StateFile + ".dashboard.json"
+	}
 }
 
 func virtualIP(value string) (netip.Addr, error) {
@@ -188,6 +207,22 @@ func (c Config) Validate() error {
 	}
 	if c.JoinKey != "" && (len(c.JoinKey) < 16 || len(c.JoinKey) > 1024) {
 		return errors.New("join_key must contain 16..1024 bytes")
+	}
+	if c.Dashboard.Listen != "" || c.Dashboard.PasswordFile != "" || c.Dashboard.StateFile != "" {
+		if c.Mode != "server" {
+			return errors.New("dashboard is only available on B (server)")
+		}
+		address, err := netip.ParseAddrPort(c.Dashboard.Listen)
+		if err != nil || !address.Addr().IsLoopback() {
+			return errors.New("dashboard.listen must use a literal loopback IP and port")
+		}
+		if c.Dashboard.PasswordFile == "" || c.Dashboard.StateFile == "" {
+			return errors.New("dashboard requires credential_file and persistent state_file")
+		}
+		if filepath.Clean(c.Dashboard.StateFile) == filepath.Clean(c.Dashboard.PasswordFile) ||
+			(c.StateFile != "" && filepath.Clean(c.Dashboard.StateFile) == filepath.Clean(c.StateFile)) {
+			return errors.New("dashboard state must use a separate file from leases and credentials")
+		}
 	}
 	if c.Mode == "client" {
 		if c.Network != "" || c.VirtualIP != "" || len(c.Peers) != 0 || c.TUN.Address != "" {
@@ -316,4 +351,26 @@ func (c Config) MinReconnectDelay() time.Duration {
 }
 func (c Config) MaxReconnectDelay() time.Duration {
 	return time.Duration(c.Reconnect.MaxDelayMS) * time.Millisecond
+}
+
+// DashboardPassword reads an external credential so neither config snapshots nor
+// the control panel responses need to expose the credential.
+func (c Config) DashboardPassword() (string, error) {
+	if c.Dashboard.Listen == "" {
+		return "", nil
+	}
+	file, err := os.Open(c.Dashboard.PasswordFile)
+	if err != nil {
+		return "", fmt.Errorf("open dashboard credential file: %w", err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1027))
+	if err != nil {
+		return "", fmt.Errorf("read dashboard credential file: %w", err)
+	}
+	credential := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if len(data) > 1026 || len(credential) < 16 || len(credential) > 1024 || strings.ContainsAny(credential, "\r\n") {
+		return "", errors.New("dashboard credential must contain 16..1024 bytes on one line")
+	}
+	return credential, nil
 }

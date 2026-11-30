@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
 
 	"crow/internal/config"
+	"crow/internal/dashboard"
 	"crow/internal/netx"
 	"crow/internal/state"
 	"crow/internal/wire"
@@ -32,23 +34,25 @@ type peer struct {
 }
 
 type Server struct {
-	cfg       config.Config
-	log       *slog.Logger
-	tls       *tls.Config
-	listener  net.Listener
-	ctx       context.Context
-	cancel    context.CancelFunc
-	peers     []*peer
-	byIP      map[netip.Addr]*peer
-	peerMu    sync.RWMutex
-	leases    *state.Store
-	network   netip.Prefix
-	direct    *netx.Direct
-	stats     counters
-	mu        sync.Mutex
-	active    map[*trackedConn]struct{}
-	wg        sync.WaitGroup
-	closeOnce sync.Once
+	cfg           config.Config
+	log           *slog.Logger
+	tls           *tls.Config
+	listener      net.Listener
+	ctx           context.Context
+	cancel        context.CancelFunc
+	peers         []*peer
+	byIP          map[netip.Addr]*peer
+	peerMu        sync.RWMutex
+	leases        *state.Store
+	network       netip.Prefix
+	direct        *netx.Direct
+	stats         counters
+	mu            sync.Mutex
+	active        map[*trackedConn]struct{}
+	wg            sync.WaitGroup
+	closeOnce     sync.Once
+	dashboard     *dashboard.Monitor
+	dashboardHTTP *http.Server
 }
 
 func NewServer(cfg config.Config, log *slog.Logger) (*Server, error) {
@@ -102,7 +106,51 @@ func NewServer(cfg config.Config, log *slog.Logger) (*Server, error) {
 		s.Close()
 		return nil, err
 	}
+	if err := s.startDashboard(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+func (s *Server) startDashboard() error {
+	if s.cfg.Dashboard.Listen == "" {
+		return nil
+	}
+	credential, err := s.cfg.DashboardPassword()
+	if err != nil {
+		return err
+	}
+	s.dashboard, err = dashboard.New(dashboard.Options{
+		StateFile: s.cfg.Dashboard.StateFile, Password: credential,
+		Version: s.cfg.BuildVersion, Network: s.cfg.Network, VirtualIP: s.cfg.VirtualIP, Logger: s.log,
+	})
+	if err != nil {
+		return fmt.Errorf("open dashboard state: %w", err)
+	}
+	for _, p := range s.peers {
+		s.dashboard.Seed(p.id.String(), p.name, p.ip.String())
+	}
+	listener, err := net.Listen("tcp", s.cfg.Dashboard.Listen)
+	if err != nil {
+		return fmt.Errorf("listen for dashboard: %w", err)
+	}
+	s.dashboardHTTP = &http.Server{Handler: s.dashboard.Handler(),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	go func() {
+		if err := s.dashboardHTTP.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.log.Error("dashboard listener stopped", "error", err)
+		}
+	}()
+	s.log.Info("dashboard listening", "address", listener.Addr())
+	return nil
+}
+
+func (s *Server) rejectJoin(id wire.UUID, remote, reason string) {
+	if s.dashboard != nil {
+		s.dashboard.Reject(id.String(), remote, reason)
+	}
 }
 
 func (s *Server) Addr() net.Addr { return s.listener.Addr() }
@@ -176,24 +224,34 @@ func (s *Server) handle(raw *trackedConn) error {
 		key, err := wire.ReadJoin(conn)
 		if err != nil {
 			s.stats.reject.Add(1)
+			s.rejectJoin(request.UUID, conn.RemoteAddr().String(), "加入请求格式错误")
 			return err
 		}
 		expected, supplied := sha256.Sum256([]byte(s.cfg.JoinKey)), sha256.Sum256([]byte(key))
 		if s.cfg.JoinKey == "" || s.leases == nil || subtle.ConstantTimeCompare(expected[:], supplied[:]) != 1 {
 			s.stats.reject.Add(1)
+			s.rejectJoin(request.UUID, conn.RemoteAddr().String(), "加入认证失败")
 			return errors.New("enrollment authentication failed")
 		}
 		ip, err := s.leases.Allocate(request.UUID)
 		if err != nil {
+			s.rejectJoin(request.UUID, conn.RemoteAddr().String(), "虚拟地址分配失败")
 			return fmt.Errorf("allocate virtual address: %w", err)
 		}
-		if _, err := s.addPeer(request.UUID, ip, ""); err != nil {
+		p, err := s.addPeer(request.UUID, ip, "")
+		if err != nil {
 			return err
 		}
 		if err := wire.WriteResponse(conn); err != nil {
 			return err
 		}
-		return wire.WriteRegistration(conn, ip)
+		if err := wire.WriteRegistration(conn, ip); err != nil {
+			return err
+		}
+		if s.dashboard != nil {
+			s.dashboard.Enroll(p.id.String(), p.name, p.ip.String(), conn.RemoteAddr().String())
+		}
+		return nil
 	}
 	var p *peer
 	s.peerMu.RLock()
@@ -205,6 +263,7 @@ func (s *Server) handle(raw *trackedConn) error {
 	s.peerMu.RUnlock()
 	if p == nil {
 		s.stats.reject.Add(1)
+		s.rejectJoin(request.UUID, conn.RemoteAddr().String(), "节点身份未注册")
 		return errors.New("authentication failed")
 	}
 	reverse := dest.Fqdn == wire.ReverseHost && dest.Port == wire.ReversePort
@@ -228,6 +287,9 @@ func (s *Server) handle(raw *trackedConn) error {
 			return err
 		}
 		s.stats.reverse.Add(1)
+		if s.dashboard != nil {
+			defer s.dashboard.Connect(p.id.String(), p.name, p.ip.String(), conn.RemoteAddr().String(), "reverse")()
+		}
 		s.log.Info("reverse carrier registered", "peer", p.name, "virtual_ip", p.ip)
 		select {
 		case <-reversed.done:
@@ -242,6 +304,9 @@ func (s *Server) handle(raw *trackedConn) error {
 	service, err := newService(s, s.log)
 	if err != nil {
 		return err
+	}
+	if s.dashboard != nil {
+		defer s.dashboard.Connect(p.id.String(), p.name, p.ip.String(), conn.RemoteAddr().String(), "forward")()
 	}
 	service.NewConnectionEx(s.ctx, conn, M.SocksaddrFromNet(conn.RemoteAddr()), dest, nil)
 	return nil
@@ -329,6 +394,9 @@ func (s *Server) Close() error {
 		if s.listener != nil {
 			s.listener.Close()
 		}
+		if s.dashboardHTTP != nil {
+			s.dashboardHTTP.Close()
+		}
 		s.mu.Lock()
 		for conn := range s.active {
 			conn.Close()
@@ -339,6 +407,12 @@ func (s *Server) Close() error {
 		s.peerMu.RUnlock()
 		for _, p := range peers {
 			_ = p.mux.Close()
+		}
+		if s.dashboard != nil {
+			s.wg.Wait()
+			if err := s.dashboard.Close(); err != nil {
+				s.log.Error("persist dashboard history", "error", err)
+			}
 		}
 		if s.leases != nil {
 			s.leases.Close()

@@ -72,6 +72,9 @@ func execute(args []string, out io.Writer) error {
 	if _, err := cfg.TLSConfig(); err != nil {
 		return err
 	}
+	if _, err := cfg.DashboardPassword(); err != nil {
+		return err
+	}
 	if args[0] == "check" {
 		fmt.Fprintln(out, "configuration valid")
 		return nil
@@ -87,6 +90,7 @@ func execute(args []string, out io.Writer) error {
 }
 
 func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	cfg.BuildVersion = version
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if cfg.TLS.InsecurePlaintext {
