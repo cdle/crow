@@ -1,6 +1,6 @@
 # Crow A：Linux amd64 直接部署包
 
-包内已包含 Linux amd64 程序、连接 tlite B 的配置、CA 公共证书、systemd 单元和安装脚本。
+包内已包含 Linux amd64 程序、连接 tlite B 的配置、TLS 信任配置、systemd 单元和安装脚本。
 版本：@VERSION@；源码提交：@SOURCE_COMMIT@；打包时间：@BUILD_DATE@。
 
 ## 安装为后台服务
@@ -21,7 +21,8 @@ journalctl -u crow-client -n 30 --no-pager
 `/etc/crow/client.json` 并执行 `sudo systemctl restart crow-client`。
 
 日志出现 `reverse carrier connected` 和 `virtual_ip=10.253.240.x` 表示已连通 B。
-B 位于 tlite，监听 TCP 24443，使用 TLS 1.3 并校验随包提供的 CA 和 crow-b.internal。
+B 位于 tlite，监听 TCP 24443，使用 TLS 1.3 并校验服务名 `@TLS_SERVER_NAME@`，
+@TLS_TRUST_DESCRIPTION@
 
 ```sh
 systemctl status crow-client --no-pager
@@ -54,12 +55,12 @@ systemd 安装的身份文件是 `/var/lib/crow/identity.state.json`，权限 06
 
 - 程序：`/opt/crow/crow`
 - 配置与加入密钥：`/etc/crow/client.json`，root:crow 0640
-- CA 公共证书：`/etc/crow/ca.pem`
+- @TLS_CA_LOCATION@
 - 身份：`/var/lib/crow/identity.state.json`，crow:crow 0600
 - systemd 单元：`/etc/systemd/system/crow-client.service`
 
 重复安装前，已有配置会复制到 `/var/backups/crow/client-before-install-*`。
-恢复时停止服务，恢复配置、CA 及该机自己的身份文件，维持上述所有者和权限后再启动。
+恢复时停止服务，恢复配置、原配置引用的 CA（如有）及该机自己的身份文件，维持上述所有者和权限后再启动。
 本包含可加入 B 的真实加入密钥，只向你要接入的设备分发。不要上传公开代码仓库。
 包内不含 B 或 CA 的任何私钥。
 

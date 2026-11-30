@@ -142,6 +142,7 @@ Linux TUN 测试应在隔离的网络命名空间中运行，避免测试改变�
 - [三机部署与观测](docs/deployment-2026-11-29.md)
 - [A 端自动编译与下载](docs/automatic-downloads.md)
 - [B 控制面板与加入日志](docs/dashboard.md)
+- [tlite 传输证书和本次 TLS 排查](docs/tls-2026-11-30.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全报告](SECURITY.md)
 

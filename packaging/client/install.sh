@@ -34,7 +34,9 @@ if [ -f /etc/crow/client.json ] || [ -f /etc/crow/ca.pem ]; then
 fi
 if systemctl is-active --quiet crow-client.service; then systemctl stop crow-client.service; fi
 install -m 0755 -o root -g root "$base/crow" /opt/crow/crow
-install -m 0640 -o root -g crow "$base/ca.pem" /etc/crow/ca.pem
+if [ -f "$base/ca.pem" ]; then
+    install -m 0640 -o root -g crow "$base/ca.pem" /etc/crow/ca.pem
+fi
 temp_config=$(mktemp /etc/crow/client.json.XXXXXX)
 trap 'rm -f "$temp_config"' EXIT HUP INT TERM
 sed -e 's@"state_file": "state/identity.state.json"@"state_file": "/var/lib/crow/identity.state.json"@' \
