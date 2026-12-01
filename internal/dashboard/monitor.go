@@ -30,6 +30,7 @@ type Options struct {
 	VirtualIP      string
 	Logger         *slog.Logger
 	RequestUpgrade func(context.Context, string, string) error
+	OpenShell      func(context.Context, string, int, int) (ShellSession, error)
 }
 
 type Node struct {
@@ -38,6 +39,7 @@ type Node struct {
 	GOOS                  string       `json:"goos,omitempty"`
 	GOARCH                string       `json:"goarch,omitempty"`
 	UpgradeSupported      bool         `json:"upgrade_supported"`
+	ShellSupported        bool         `json:"shell_supported"`
 	Upgrade               UpgradeState `json:"upgrade"`
 	ID                    string       `json:"id"`
 	Name                  string       `json:"name"`
@@ -95,20 +97,25 @@ type diskState struct {
 // Monitor keeps tunnel callbacks short. Its single writer coalesces updates and
 // serializes file replacement; a slow filesystem does not block tunnel joins.
 type Monitor struct {
-	options    Options
-	startedAt  time.Time
-	mu         sync.RWMutex
-	nodes      map[string]*Node
-	deleted    map[string]bool
-	events     []Event
-	persistErr error
-	closed     bool
-	dirty      chan struct{}
-	stop       chan struct{}
-	done       chan struct{}
-	closeOnce  sync.Once
-	persistMu  sync.Mutex
-	sshChanges chan struct{}
+	options      Options
+	startedAt    time.Time
+	mu           sync.RWMutex
+	nodes        map[string]*Node
+	deleted      map[string]bool
+	events       []Event
+	persistErr   error
+	closed       bool
+	dirty        chan struct{}
+	stop         chan struct{}
+	done         chan struct{}
+	closeOnce    sync.Once
+	persistMu    sync.Mutex
+	sshChanges   chan struct{}
+	shellMu      sync.Mutex
+	shellTickets map[string]shellTicket
+	shellSockets map[*shellSocket]struct{}
+	shellContext context.Context
+	shellCancel  context.CancelFunc
 }
 
 func New(options Options) (*Monitor, error) {
@@ -120,6 +127,9 @@ func New(options Options) (*Monitor, error) {
 	}
 	m := &Monitor{options: options, startedAt: time.Now().UTC(), nodes: make(map[string]*Node), deleted: make(map[string]bool),
 		events: make([]Event, 0), dirty: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), sshChanges: make(chan struct{}, 1)}
+	m.shellContext, m.shellCancel = context.WithCancel(context.Background())
+	m.shellTickets = make(map[string]shellTicket)
+	m.shellSockets = make(map[*shellSocket]struct{})
 	if options.StateFile != "" {
 		if err := m.load(); err != nil {
 			return nil, err
@@ -182,7 +192,7 @@ func (m *Monitor) load() error {
 		node.SSH, node.SSHStatus, node.SSHError = policy, "offline", ""
 		node.SSHHostKeyFingerprint, node.SSHUser = "", ""
 		node.BuildVersion, node.GOOS, node.GOARCH = "", "", ""
-		node.UpgradeSupported = false
+		node.UpgradeSupported, node.ShellSupported = false, false
 		if node.Upgrade.Status == "resolving" {
 			node.Upgrade.Status = "error"
 			node.Upgrade.Error = "B 在解析版本期间重启，请重新发起升级"
@@ -353,10 +363,15 @@ func (m *Monitor) Connect(id, name, virtualIP, remoteAddr, kind string) func() {
 			} else {
 				n.ReverseCarriers--
 			}
+			if n.ReverseCarriers == 0 {
+				n.ShellSupported = false
+				m.cancelNodeShells(id)
+			}
 			now := time.Now().UTC()
 			n.LastSeen = now
 			if n.ForwardCarriers+n.ReverseCarriers == 0 {
 				n.Online = false
+				n.ShellSupported = false
 				value := now
 				n.DisconnectedAt = &value
 				m.eventLocked("offline", now, n, "节点全部连接已断开")
@@ -526,6 +541,7 @@ func (m *Monitor) Close() error {
 		m.mu.Lock()
 		m.closed = true
 		m.mu.Unlock()
+		m.closeShells()
 		close(m.stop)
 	})
 	<-m.done

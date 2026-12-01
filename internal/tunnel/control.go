@@ -45,6 +45,12 @@ func (d *clientReverseDialer) DialContext(ctx context.Context, network string, d
 		}()
 		return left, nil
 	}
+	if dest.Fqdn == control.ShellHost {
+		if network != "tcp" || dest.Port != control.ShellPort {
+			return nil, errors.New("invalid internal shell destination")
+		}
+		return d.client.ssh.DialWebShell(ctx)
+	}
 	status := d.client.ssh.Status()
 	if network == "tcp" && dest.Addr.Unmap() == d.ip && status.Enabled && dest.Port == status.Port {
 		return d.client.ssh.Dial(ctx, dest.Port)
@@ -59,6 +65,7 @@ func (c *Client) serveControl(conn net.Conn) {
 	defer c.controlMu.Unlock()
 	defer conn.Close()
 	defer c.ssh.Apply(sshserver.Policy{})
+	defer c.ssh.SetWebShellKey("")
 	stop := context.AfterFunc(c.ctx, func() { conn.Close() })
 	defer stop()
 	var revision uint64
@@ -83,6 +90,9 @@ func (c *Client) serveControl(conn net.Conn) {
 			revision = request.SSH.Revision
 			applied = true
 		}
+		// This key comes exclusively from the authenticated B control stream.
+		// An old B sends no key, so browser shell access stays disabled.
+		_ = c.ssh.SetWebShellKey(request.WebShellKey)
 		var upgradeErr error
 		if c.upgrade != nil {
 			upgradeErr = c.upgrade.Handle(c.ctx, request.Upgrade, request.ConfirmUpgrade)
@@ -91,7 +101,7 @@ func (c *Client) serveControl(conn net.Conn) {
 			}
 		}
 		status := c.ssh.Status()
-		response := control.Response{Version: 1, Revision: revision, Error: applyErr, User: status.User, HostKeyFingerprint: status.HostKeyFingerprint, BuildVersion: c.cfg.BuildVersion, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+		response := control.Response{Version: 1, Revision: revision, Error: applyErr, User: status.User, HostKeyFingerprint: status.HostKeyFingerprint, BuildVersion: c.cfg.BuildVersion, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, ShellSupported: status.WebShellEnabled}
 		if c.upgrade != nil {
 			value := c.upgrade.Snapshot()
 			if upgradeErr != nil && request.Upgrade != nil && request.Upgrade.ID != value.ID {
@@ -135,6 +145,7 @@ func (s *Server) managePeer(p *peer) {
 	}
 }
 func (s *Server) controlPeer(p *peer) error {
+	defer s.dashboard.SetShellRuntime(p.id.String(), false)
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
 	conn, err := (muxDialer{p.mux}).DialContext(ctx, "tcp", M.Socksaddr{Fqdn: control.Host, Port: control.Port})
 	cancel()
@@ -151,6 +162,7 @@ func (s *Server) controlPeer(p *peer) error {
 		}
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 		request := control.Request{Version: 1, SSH: control.SSHPolicy{Enabled: policy.Enabled, Port: policy.Port, AuthorizedKeys: policy.AuthorizedKeys, Revision: policy.Revision}}
+		request.WebShellKey = s.webShellPublicKey()
 		request.Upgrade = s.dashboard.UpgradeCommand(p.id.String())
 		if node, ok := s.dashboard.Node(p.id.String()); ok && node.Upgrade.Status == "starting" && node.BuildVersion == node.Upgrade.Version {
 			request.ConfirmUpgrade = node.Upgrade.ID
@@ -172,6 +184,7 @@ func (s *Server) controlPeer(p *peer) error {
 		}
 		// Runtime identity is reported by the authenticated A, never by policy input.
 		s.dashboard.SetSSHRuntime(p.id.String(), response.HostKeyFingerprint, response.User)
+		s.dashboard.SetShellRuntime(p.id.String(), response.ShellSupported)
 		s.dashboard.SetNodeRuntime(p.id.String(), response.BuildVersion, response.GOOS, response.GOARCH, response.UpgradeSupported)
 		if response.Upgrade != nil {
 			if err := s.dashboard.SetUpgradeResult(p.id.String(), *response.Upgrade); err != nil {

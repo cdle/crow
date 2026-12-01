@@ -8,6 +8,7 @@ Crow 让多台没有 `NET_ADMIN` 权限、位于 NAT 后面的机器 A，通过�
 - **复用：** 使用 VLESS v0、TLS 和 SagerNet `h2mux`。两个方向分别使用复用会话，底层连接均由 A 主动建立。
 - **诊断与运维：** B 可对已分配 VIP 发起真实 ICMP Echo 往返；A 还可在虚拟端口提供默认关闭的内置 SSH，并由 B 面板安全下发策略。
 - **远程升级：** B 可从公开 GitHub release 选择版本，A 校验、烟测并在未获确认时自动回滚。
+- **Web Shell：** B 面板可直接打开 Linux/macOS A 的交互终端，支持中文、窗口调整和 Ctrl+C；无需上传私钥，A 不新增监听端口。
 
 反向注册是 Crow 的协议扩展。Crow 没有把 Xray Mux.Cool 当成 h2mux，也不宣称兼容 Xray 的反向代理。协议边界见 [协议说明](docs/protocol.md)。
 

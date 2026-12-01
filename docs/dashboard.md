@@ -3,7 +3,7 @@
 B 内置控制面板，显示节点在线状态、UUID、名称、虚拟 IP、连接来源、首次加入、
 最近状态变化、本次在线时长，以及正向和反向物理连接数。节点可按名称、备注、UUID、IP 搜索，
 按在线状态筛选。加入日志记录首次加入、再次加入、认证拒绝、上线和离线，最新记录在前，
-可按类型筛选。节点列表和加入日志均单独显示备注列，原节点名称保留；日志按 UUID 显示当前备注。节点还显示 A 的构建版本和运行平台，支持管理 SSH 策略及提交远程升级。页面每五秒自动刷新，也可手动刷新，所有资源均嵌入程序。
+可按类型筛选。节点列表和加入日志均单独显示备注列，原节点名称保留；日志按 UUID 显示当前备注。节点还显示 A 的构建版本和运行平台，支持打开交互 Shell、管理 SSH 策略及提交远程升级。页面每五秒自动刷新，也可手动刷新，所有资源（含终端组件）均嵌入程序，无需连接外部 CDN。
 
 ## 配置
 
@@ -43,9 +43,13 @@ client_max_body_size 1m;
 proxy_set_header Host $http_host;
 proxy_set_header Authorization $http_authorization;
 proxy_set_header X-Forwarded-Proto https;
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+proxy_read_timeout 90s;
 ```
 
-使用 `$host` 会丢掉 `:18443`，使浏览器的同源写请求被拒绝。
+使用 `$host` 会丢掉 `:18443`，使浏览器的同源写请求被拒绝。Web Shell 使用同源 WebSocket；反向代理须允许 `Upgrade`。B 每 20 秒发送一次 WebSocket 心跳，读超时应大于此间隔。
 
 `GET /api/status` 返回 `summary`、`nodes`、`events`。修改 SSH 策略使用
 `PUT /api/nodes/{uuid}/ssh`，提交升级使用 `POST /api/nodes/{uuid}/upgrade`，保存备注使用 `PUT /api/nodes/{uuid}/note`，删除离线节点使用 `DELETE /api/nodes/{uuid}`；这些资源不支持的方法返回 `405`。
@@ -69,7 +73,19 @@ proxy_set_header X-Forwarded-Proto https;
 `Origin` 必须与面板同源；`Sec-Fetch-Site` 只能为 `same-origin` 或 `none`。无这些
 浏览器头的命令行客户端仍需认证和请求标记。服务拒绝跨站请求和 preflight，不提供 CORS。
 
-`GET /api/status` 返回 `summary`、`nodes` 和 `events`。节点包含 `id`、`note`（非空时）、`virtual_ip`、`online`、carrier 数、`build_version`、`goos`、`goarch`、`upgrade_supported`、`ssh`、`ssh_status`、`ssh_error`、`ssh_user`、`ssh_host_key_fingerprint` 以及 `upgrade`。`online` 只表示至少一个认证 carrier 存在，不表示目标业务端口健康。
+`GET /api/status` 返回 `summary`、`nodes` 和 `events`。节点包含 `id`、`note`（非空时）、`virtual_ip`、`online`、carrier 数、`build_version`、`goos`、`goarch`、`upgrade_supported`、`shell_supported`、`ssh`、`ssh_status`、`ssh_error`、`ssh_user`、`ssh_host_key_fingerprint` 以及 `upgrade`。`online` 只表示至少一个认证 carrier 存在，不表示目标业务端口健康。
+
+## Web Shell
+
+在线且已报告 Shell 能力的 A，在节点列表中显示可用的“打开 Shell”按钮。旧 A 须先升级；离线、没有反向连接或未报告能力时，按钮会禁用并显示原因。点击后直接打开交互终端，不要求上传 SSH 私钥或改变 SSH 设置。
+
+Shell 通过 B 到 A 的认证隧道建立，使用 A 的 Crow 运行用户、HOME 和固定系统 PATH；优先使用 Bash，没有 Bash 时按现有 Shell 回退规则选择。终端支持 ANSI 颜色、光标控制、UTF-8 输入输出、粘贴、窗口尺寸同步，以及全屏终端应用。底部提供 Ctrl+C、Tab、Esc、Ctrl+D 和方向键，便于手机使用。
+
+关闭终端、关闭浏览器页面或认证隧道断开会结束该会话；退出 Shell 后可“重新连接”创建新会话。会话不支持恢复，刷新面板也会断开。Web Shell 独立于用于普通 SSH 客户端的公钥策略，A 不创建本机端口监听；获得面板管理员凭据即具有 A 的 Crow 用户执行权限。B 不保存终端输入或输出，浏览器只保留当前打开终端的有限滚动缓冲。
+
+终端先发送带 `X-Crow-Request: 1`、JSON 请求体 `{}` 的 `POST /api/nodes/{uuid}/shell`，获得有效期 30 秒的单次凭据。随后用 `crow-shell-v1` 子协议连接同路径的 WebSocket GET，在第一条消息中提交凭据和窗口尺寸。凭据不放入 URL，不写入面板持久状态。两步均要求面板认证；WebSocket 还必须提供与外部访问入口精确匹配的 `Origin`。
+
+每个 B 最多 16 个活动或待连接会话，每个节点最多 4 个；连续 30 分钟无输入或总时长达到 8 小时后会自动结束。终端连接或代理故障会显示原因，并提供重新连接入口。
 
 SSH 设置使用：
 

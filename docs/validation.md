@@ -151,3 +151,13 @@ a1708 上的全包 `go test -mod=readonly -tags with_gvisor -race -count=1 ./...
 最终 Linux amd64 程序在断开外网的临时容器和独立网络 namespace 中重新执行 `tests/e2e_linux.py`。A 的 UID/GID 为 65534、有效 capability 为零；自动注册、持久 UUID/IP、TLS、24 路 TCP（每路 65,536 字节）、UDP/空数据报、SOCKS5、服务端先发和 SIGTERM 后接口/路由清理均通过。B 通过 raw ICMP socket 向真实 TUN 路由的 A 虚拟 IP 发包，在线和重启后收到内容匹配的 Echo Reply，A 停止后及未分配地址均无应答。
 
 独立 Linux TUN 集成测试同时通过 IPv4/IPv6 Echo、等待真实 peer 回显、离线静默、路由冲突保护和取消清理。GitHub release 的构建脚本已在本地构建并在 Linux 执行归档内程序；实际 Actions 运行和公开发布应以 GitHub 对应运行记录为准。
+
+## 2026-12-01：Web Shell
+
+全包 `go test -mod=readonly -tags with_gvisor -race -count=1 ./...`、`go vet -mod=readonly -tags with_gvisor ./...`、格式检查，以及五个平台交叉构建均通过。Linux amd64 最终程序再次通过隔离 CLI E2E，A 使用 UID 65534、零 capability；自动注册、重启保持身份、24 路 TCP、UDP、SOCKS5、TLS、真实 ping 和停止清理均通过。
+
+`TestBrowserShellRealTunnelPTYAndCleanup` 通过真实 HTTP 票据、WebSocket、反向 h2mux、固定主机指纹的 SSH 和 PTY 验证中文输入输出、初始尺寸、窗口调整、Ctrl+C、退出前最后一段输出、退出码、关闭浏览器连接及 A 断线清理。独立测试覆盖票据过期、重放、节点绑定、跨站拒绝、会话上限和二进制鼠标输入。Web Shell 与普通虚拟端口 SSH 使用独立授权；密钥轮换和控制连接中断会撤销会话。
+
+独立审查发现 Bash 后台任务有独立进程组，原先仅终止登录 Shell 的进程组会漏掉这些任务。现已按 PTY 会话枚举并清理任务进程组；关闭、撤销授权和正常退出三种回归在 macOS 和 Linux 均通过。主动脱离终端会话的守护进程不属于这项清理保证。
+
+前端 JavaScript 语法、24 项模拟协议与会话生命周期检查、HTML 资源引用和 vendor 校验和均通过。终端组件从本地嵌入资源加载，许可证随程序提供。CUA 浏览器服务不可用，因此本轮没有实际浏览器渲染截图或手机键盘交互验证；模拟检查不能替代真实浏览器测试。

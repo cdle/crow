@@ -13,6 +13,9 @@ Crow 复用已有的 Go 网络组件，具体版本以 `go.mod` 和 `go.sum` 为
 | `golang.org/x/sys` | 平台系统调用和常量 | BSD-3-Clause |
 | `golang.org/x/crypto` | SSH 协议、密钥解析和加密原语 | BSD-3-Clause |
 | `github.com/creack/pty` | Unix SSH PTY 会话 | MIT |
+| `github.com/coder/websocket` | Web Shell 双向消息传输 | ISC |
+
+Web 终端固定使用 `@xterm/xterm` 6.0.0 和 `@xterm/addon-fit` 0.11.0（均为 MIT）。发布文件来自 npm 对应版本的归档，提取前按 npm 元数据中的 SHA-512 integrity 校验。浏览器直接加载嵌入的本地文件，不访问 CDN，不需要 Node.js。原许可证分别保留在 `internal/dashboard/assets/vendor/xterm.LICENSE` 和 `addon-fit.LICENSE`；各文件的 SHA-256 记录在同目录 `SHA256SUMS`。升级终端组件时应固定版本、重新校验归档并更新文件及许可证。
 
 上游版权和许可证保留在 Go 模块源码中。分发包含这些依赖的二进制时，应同时履行适用的 GPL 源代码提供义务。Crow 自身使用 GPL-3.0-or-later，完整文本见项目根目录的 `LICENSE`。
 

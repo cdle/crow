@@ -7,6 +7,10 @@
   <meta name="description" content="Crow B 节点状态与加入日志">
   <title>Crow · B 控制面板</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./vendor/xterm.css">
+  <script src="./vendor/xterm.js" defer></script>
+  <script src="./vendor/addon-fit.js" defer></script>
+  <script src="./shell.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -25,7 +29,7 @@
         <div>
           <p class="eyebrow">RELAY OVERVIEW</p>
           <h1 id="page-title">每个连接，都看得见。</h1>
-          <p class="intro-copy">查看节点与加入记录，管理节点备注、SSH 和版本升级。</p>
+          <p class="intro-copy">查看节点与加入记录，打开 Shell，管理备注、SSH 和版本升级。</p>
         </div>
         <div class="sync-area">
           <button type="button" class="refresh-button" id="refresh-button"><span class="refresh-symbol" aria-hidden="true">↻</span><span id="refresh-label">立即刷新</span></button>
@@ -55,7 +59,7 @@
           </div>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="节点列表，可横向滚动">
-          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">备注</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th><th scope="col">SSH</th><th scope="col">版本 / 升级</th></tr></thead><tbody id="node-body"></tbody></table>
+          <table class="node-table"><thead><tr><th scope="col">节点 / UUID</th><th scope="col">备注</th><th scope="col">状态</th><th scope="col">虚拟 IP</th><th scope="col">连接来源</th><th scope="col">连接数</th><th scope="col">首次加入</th><th scope="col" title="节点加入或连接状态最近变化的时间">最近记录</th><th scope="col">本次在线</th><th scope="col">Shell / SSH</th><th scope="col">版本 / 升级</th></tr></thead><tbody id="node-body"></tbody></table>
         </div>
         <div class="empty-state" id="node-empty"><span class="empty-mark" aria-hidden="true">⌁</span><p class="empty-title" id="node-empty-title">正在读取节点</p><p id="node-empty-copy">连接状态载入后会显示在这里。</p></div>
         <div class="table-footer"><span id="node-summary">正在读取节点列表</span><span>在线状态依据当前 carrier 连接</span></div>
@@ -76,6 +80,22 @@
 
     <footer class="page-footer"><span>CROW <span class="footer-divider">/</span> Central relay</span><span>SSH 默认关闭，仅经 Crow 虚拟网络提供访问。</span></footer>
   </div>
+  <dialog id="shell-editor" class="shell-editor" aria-labelledby="shell-editor-title" aria-describedby="shell-copy">
+    <div class="shell-heading">
+      <div class="shell-title-group"><span class="shell-mark" aria-hidden="true">&gt;_</span><div><h2 id="shell-editor-title">节点 Shell</h2><p id="shell-node" class="shell-node"></p></div></div>
+      <button type="button" id="shell-close" class="shell-close" aria-label="断开并关闭 Shell" title="断开并关闭">×</button>
+    </div>
+    <div class="shell-session-bar"><p id="shell-status" class="shell-status" role="status" aria-live="polite" data-state="connecting"><span class="shell-status-dot" aria-hidden="true"></span><span id="shell-status-text">正在连接</span></p><span id="shell-size" class="shell-size" aria-hidden="true"></span></div>
+    <div id="shell-terminal" class="shell-terminal" aria-label="节点交互终端"></div>
+    <div class="shell-keyboard" role="group" aria-label="终端快捷键">
+      <button type="button" data-shell-key="interrupt" title="中断前台命令">Ctrl+C</button><button type="button" data-shell-key="tab">Tab</button><button type="button" data-shell-key="escape">Esc</button><button type="button" data-shell-key="eof" title="发送文件结束符">Ctrl+D</button>
+      <span class="shell-key-divider" aria-hidden="true"></span>
+      <button type="button" data-shell-key="left" aria-label="向左">←</button><button type="button" data-shell-key="up" aria-label="向上">↑</button><button type="button" data-shell-key="down" aria-label="向下">↓</button><button type="button" data-shell-key="right" aria-label="向右">→</button>
+      <button type="button" id="shell-focus" class="shell-keyboard-toggle" title="聚焦终端并打开键盘">键盘</button>
+    </div>
+    <p id="shell-message" class="shell-message" role="status" aria-live="polite" hidden></p>
+    <div class="shell-footer"><p id="shell-copy">以 A 的 Crow 运行用户执行。关闭终端会结束会话。</p><button type="button" id="shell-reconnect" class="shell-reconnect" hidden>重新连接</button></div>
+  </dialog>
   <dialog id="ssh-editor" class="ssh-editor" aria-labelledby="ssh-editor-title" aria-describedby="ssh-editor-copy">
     <form id="ssh-form">
       <div class="ssh-dialog-heading"><h2 id="ssh-editor-title">节点 SSH 设置</h2><button type="button" id="ssh-close" class="ssh-close" aria-label="关闭设置">×</button></div>

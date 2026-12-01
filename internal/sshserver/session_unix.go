@@ -11,12 +11,14 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/creack/pty"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 type ptyRequest struct {
@@ -57,12 +59,24 @@ func interactiveShell(configured, path string) string {
 	return "/bin/sh"
 }
 
-func killCommand(command *exec.Cmd) error {
+func killCommand(command *exec.Cmd, terminal bool) error {
 	if command == nil || command.Process == nil {
 		return os.ErrProcessDone
 	}
-	// Each session owns a process group. Revocation also terminates a shell's
-	// children, rather than leaving a foreground command running after logout.
+	if terminal {
+		// PTY login shells own a session, but job control gives background and
+		// foreground jobs separate process groups. Terminate those groups before
+		// the login shell so its children cannot survive session revocation.
+		for group, member := range terminalSessionGroups(command.Process.Pid) {
+			if group == command.Process.Pid || group <= 1 {
+				continue
+			}
+			// Recheck membership before signaling a process group from a snapshot.
+			if session, err := unix.Getsid(member); err == nil && session == command.Process.Pid {
+				_ = syscall.Kill(-group, syscall.SIGKILL)
+			}
+		}
+	}
 	err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
 	if errors.Is(err, syscall.ESRCH) {
 		return os.ErrProcessDone
@@ -81,7 +95,7 @@ func (s *Server) serveSession(parent context.Context, channel ssh.Channel, reque
 	defer func() {
 		cancel()
 		_ = channel.Close()
-		_ = killCommand(command)
+		_ = killCommand(command, terminal != nil)
 		if terminalFile != nil {
 			_ = terminalFile.Close()
 		}
@@ -127,7 +141,14 @@ func (s *Server) serveSession(parent context.Context, channel ssh.Channel, reque
 		// Do not expose the Crow process's credentials or enrollment environment.
 		command.Env = []string{"PATH=" + sessionPath, "HOME=" + home,
 			"USER=" + current.Username, "LOGNAME=" + current.Username, "SHELL=" + shell}
-		command.Cancel = func() error { return killCommand(command) }
+		// Readline interprets non-ASCII input as meta-key sequences in the C
+		// locale. Use a UTF-8 character locale without inheriting service secrets.
+		locale := "C.UTF-8"
+		if runtime.GOOS == "darwin" {
+			locale = "UTF-8"
+		}
+		command.Env = append(command.Env, "LC_CTYPE="+locale)
+		command.Cancel = func() error { return killCommand(command, terminal != nil) }
 		command.WaitDelay = time.Second
 		var outputDone chan struct{}
 		if terminal != nil {
@@ -176,7 +197,7 @@ func (s *Server) serveSession(parent context.Context, channel ssh.Channel, reque
 		go func() {
 			defer close(waited)
 			err := command.Wait()
-			_ = killCommand(command)
+			_ = killCommand(command, terminal != nil)
 			if outputDone != nil {
 				// After the last slave closes, the master returns EOF (or EIO on
 				// Linux). Drain terminal output before sending exit-status.

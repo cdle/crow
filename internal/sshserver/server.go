@@ -37,23 +37,27 @@ type Status struct {
 	HostKeyFingerprint string
 	User               string
 	Error              string
+	WebShellEnabled    bool
 }
 
 type activeConn struct {
 	conn   net.Conn
 	cancel context.CancelFunc
+	web    bool
 }
 
 type Server struct {
-	mu     sync.Mutex
-	path   string
-	log    *slog.Logger
-	policy Policy
-	status Status
-	config *ssh.ServerConfig
-	closed bool
-	active map[*activeConn]struct{}
-	wg     sync.WaitGroup
+	mu        sync.Mutex
+	path      string
+	log       *slog.Logger
+	policy    Policy
+	status    Status
+	config    *ssh.ServerConfig
+	webKey    string
+	webConfig *ssh.ServerConfig
+	closed    bool
+	active    map[*activeConn]struct{}
+	wg        sync.WaitGroup
 }
 
 // New starts disabled. Host identity is created lazily on the first enable.
@@ -162,6 +166,9 @@ func (s *Server) Apply(p Policy) error {
 		s.status.HostKeyFingerprint = ssh.FingerprintSHA256(signer.PublicKey())
 	}
 	for connection := range s.active {
+		if connection.web {
+			continue
+		}
 		connection.cancel()
 		connection.conn.Close()
 	}
@@ -182,6 +189,9 @@ func (s *Server) failClosedLocked(err error, port uint16) {
 		port = 22
 	}
 	for connection := range s.active {
+		if connection.web {
+			continue
+		}
 		connection.cancel()
 		_ = connection.conn.Close()
 	}
@@ -212,15 +222,87 @@ func (s *Server) Dial(ctx context.Context, port uint16) (net.Conn, error) {
 	if !s.policy.Enabled || port != s.policy.Port || s.config == nil {
 		return nil, ErrDisabled
 	}
+	return s.dialLocked(s.config, false)
+}
+
+// SetWebShellKey trusts an ephemeral B key only for the internal shell stream.
+// It does not enable public-key SSH at a virtual port or change its key list.
+// Clearing the key revokes every browser shell when the control stream ends.
+func (s *Server) SetWebShellKey(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return net.ErrClosed
+	}
+	key = strings.TrimSpace(key)
+	if key == s.webKey {
+		return nil
+	}
+	// Revoke first: failed key changes must not keep an old B authenticated.
+	for connection := range s.active {
+		if connection.web {
+			connection.cancel()
+			_ = connection.conn.Close()
+		}
+	}
+	s.webKey, s.webConfig, s.status.WebShellEnabled = "", nil, false
+	if key == "" {
+		return nil
+	}
+	if !platformSupported() {
+		return errors.New("browser shell requires Linux or macOS")
+	}
+	_, keys, err := normalize(Policy{Enabled: true, AuthorizedKeys: []string{key}})
+	if err != nil {
+		return err
+	}
+	signer, err := state.LoadOrCreateSSHHostKey(s.path)
+	if err != nil {
+		return err
+	}
+	allowed := string(keys[0].Marshal())
+	config := &ssh.ServerConfig{
+		MaxAuthTries: 3, ServerVersion: "SSH-2.0-Crow",
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if string(key.Marshal()) != allowed {
+				return nil, errors.New("untrusted browser shell key")
+			}
+			return &ssh.Permissions{}, nil
+		},
+	}
+	config.AddHostKey(signer)
+	s.webKey, s.webConfig, s.status.WebShellEnabled = key, config, true
+	s.status.HostKeyFingerprint = ssh.FingerprintSHA256(signer.PublicKey())
+	return nil
+}
+
+// DialWebShell serves SSH only on an in-process connection. The caller must
+// prove possession of the B key before any session can start.
+func (s *Server) DialWebShell(ctx context.Context) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, net.ErrClosed
+	}
+	if s.webConfig == nil {
+		return nil, ErrDisabled
+	}
+	return s.dialLocked(s.webConfig, true)
+}
+
+func (s *Server) dialLocked(config *ssh.ServerConfig, web bool) (net.Conn, error) {
 	if len(s.active) >= maxConnections {
 		return nil, errors.New("embedded SSH connection limit reached")
 	}
 	local, remote := memoryPipe()
 	connectionContext, cancel := context.WithCancel(context.Background())
-	connection := &activeConn{conn: remote, cancel: cancel}
+	connection := &activeConn{conn: remote, cancel: cancel, web: web}
 	s.active[connection] = struct{}{}
 	s.wg.Add(1)
-	go s.serve(connectionContext, connection, s.config)
+	go s.serve(connectionContext, connection, config)
 	return local, nil
 }
 
@@ -282,6 +364,7 @@ func (s *Server) Close() error {
 	}
 	s.closed = true
 	s.status.Enabled = false
+	s.status.WebShellEnabled = false
 	for connection := range s.active {
 		connection.cancel()
 		connection.conn.Close()

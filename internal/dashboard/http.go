@@ -15,7 +15,7 @@ import (
 	"crow/internal/wire"
 )
 
-//go:embed assets/index.html assets/app.js assets/style.css
+//go:embed assets/index.html assets/app.js assets/shell.js assets/style.css assets/vendor/*
 var assets embed.FS
 
 // Handler serves authenticated status and node SSH management. Deploy behind TLS
@@ -28,7 +28,9 @@ func (m *Monitor) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		// xterm creates scoped style elements and updates geometry through inline
+		// styles. Scripts remain self-only; terminal data never becomes markup.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		username, credential, valid := r.BasicAuth()
 		actualUser := sha256.Sum256([]byte(username))
 		actualPassword := sha256.Sum256([]byte(credential))
@@ -37,6 +39,10 @@ func (m *Monitor) Handler() http.Handler {
 		if !valid || userMatch&passwordMatch != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Crow B", charset="UTF-8"`)
 			http.Error(w, "需要管理员认证", http.StatusUnauthorized)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/shell") {
+			m.handleShell(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/nodes/") && strings.HasSuffix(r.URL.Path, "/note") {
@@ -73,6 +79,12 @@ func (m *Monitor) Handler() http.Handler {
 			file, contentType = "assets/index.html", "text/html; charset=utf-8"
 		case "/app.js":
 			file, contentType = "assets/app.js", "text/javascript; charset=utf-8"
+		case "/shell.js", "/vendor/xterm.js", "/vendor/addon-fit.js":
+			file, contentType = "assets"+r.URL.Path, "text/javascript; charset=utf-8"
+		case "/vendor/xterm.css":
+			file, contentType = "assets/vendor/xterm.css", "text/css; charset=utf-8"
+		case "/vendor/xterm.LICENSE", "/vendor/addon-fit.LICENSE", "/vendor/SHA256SUMS":
+			file, contentType = "assets"+r.URL.Path, "text/plain; charset=utf-8"
 		case "/style.css":
 			file, contentType = "assets/style.css", "text/css; charset=utf-8"
 		default:

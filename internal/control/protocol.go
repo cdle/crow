@@ -14,6 +14,11 @@ const Host = "control.crow.arpa"
 const Port uint16 = 443
 const EchoHost = "echo.crow.arpa"
 const EchoPort uint16 = 7
+
+// ShellHost is an internal reverse stream, never an OS or virtual IP listener.
+// A requires the ephemeral B key delivered on the authenticated control stream.
+const ShellHost = "shell.crow.arpa"
+const ShellPort uint16 = 443
 const MaxFrame = 128 << 10
 const MaxEcho = 65531
 
@@ -29,6 +34,7 @@ type Request struct {
 	SSH            SSHPolicy        `json:"ssh"`
 	Upgrade        *updater.Command `json:"upgrade,omitempty"`
 	ConfirmUpgrade string           `json:"confirm_upgrade,omitempty"`
+	WebShellKey    string           `json:"web_shell_key,omitempty"`
 }
 
 type Response struct {
@@ -42,6 +48,7 @@ type Response struct {
 	BuildVersion       string          `json:"build_version,omitempty"`
 	GOOS               string          `json:"goos,omitempty"`
 	GOARCH             string          `json:"goarch,omitempty"`
+	ShellSupported     bool            `json:"shell_supported"`
 }
 
 func Write(w io.Writer, value any) error {

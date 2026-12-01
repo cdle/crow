@@ -24,6 +24,7 @@ import (
 	mux "github.com/sagernet/sing-mux"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"golang.org/x/crypto/ssh"
 )
 
 type peer struct {
@@ -57,6 +58,7 @@ type Server struct {
 	upgradeSlots    chan struct{}
 	dashboard       *dashboard.Monitor
 	dashboardHTTP   *http.Server
+	shellSigner     ssh.Signer
 }
 
 func NewServer(cfg config.Config, log *slog.Logger) (*Server, error) {
@@ -127,9 +129,12 @@ func (s *Server) startDashboard() error {
 	if err != nil {
 		return err
 	}
+	if err := s.initWebShellKey(); err != nil {
+		return err
+	}
 	s.dashboard, err = dashboard.New(dashboard.Options{
 		StateFile: s.cfg.Dashboard.StateFile, Password: credential, RequestUpgrade: s.requestUpgrade,
-		Version: s.cfg.BuildVersion, Network: s.cfg.Network, VirtualIP: s.cfg.VirtualIP, Logger: s.log,
+		Version: s.cfg.BuildVersion, Network: s.cfg.Network, VirtualIP: s.cfg.VirtualIP, Logger: s.log, OpenShell: s.openWebShell,
 	})
 	if err != nil {
 		return fmt.Errorf("open dashboard state: %w", err)

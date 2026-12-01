@@ -181,6 +181,14 @@
       if (node.online && date(node.connected_at)) connected.title = '上线于 ' + dateText(node.connected_at);
       row.append(identity, noteCell, statusCell, address, remoteCell, carriers, dateCell(node.first_seen), dateCell(node.last_seen), connected);
       const sshCell = element('td', 'ssh-cell');
+      const shellButton = element('button', 'shell-open-button', '打开 Shell');
+      shellButton.type = 'button';
+      const shellUnavailable = !node.online || !count(node.reverse_carriers) ? '等待节点反向连接上线' : !node.shell_supported ? '此 A 尚未支持 Web Shell，请先升级' : '';
+      shellButton.disabled = Boolean(shellUnavailable);
+      shellButton.title = shellUnavailable || '在浏览器中打开此节点的交互终端';
+      shellButton.setAttribute('aria-label', '打开节点 ' + text(node.virtual_ip, text(node.id)) + ' 的 Shell' + (shellUnavailable ? '：' + shellUnavailable : ''));
+      shellButton.addEventListener('click', () => window.CrowShell.open(node));
+      sshCell.append(shellButton);
       const policy = node.ssh || {};
       const sshButton = element('button', 'ssh-edit-button', policy.enabled ? '已开启 · :' + count(policy.port) : 'SSH 设置');
       sshButton.type = 'button';
