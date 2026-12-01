@@ -1,0 +1,343 @@
+{
+  "date": "2026-11-29",
+  "tests": [
+    {
+      "source": "tcloud",
+      "targets": [
+        "tlite",
+        "debian"
+      ],
+      "via_socks": false,
+      "concurrent_tcp_streams": 24,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 17.191
+    },
+    {
+      "source": "tlite",
+      "targets": [
+        "tcloud",
+        "debian"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 24,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 26.091
+    },
+    {
+      "source": "debian",
+      "targets": [
+        "tcloud",
+        "tlite"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 24,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 26.269
+    }
+  ],
+  "virtual_ips": {
+    "tcloud": "10.253.240.1",
+    "tlite": "10.253.240.2",
+    "debian": "10.253.240.3"
+  },
+  "initial": {
+    "tcloud": {
+      "Uid": "996\t996\t996\t996",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000001000",
+      "CapBnd": "0000000000001000",
+      "CapAmb": "0000000000001000",
+      "NoNewPrivs": "1",
+      "VmRSS": "11540 kB",
+      "VmSize": "1336832 kB",
+      "Threads": "7",
+      "pid": 3308765,
+      "connections": 2,
+      "unit_state": "active"
+    },
+    "tlite": {
+      "Uid": "997\t997\t997\t997",
+      "Gid": "989\t989\t989\t989",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "14800 kB",
+      "VmSize": "1271228 kB",
+      "Threads": "6",
+      "pid": 666841,
+      "connections": 1,
+      "unit_state": "active"
+    },
+    "debian": {
+      "Uid": "995\t995\t995\t995",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "11012 kB",
+      "VmSize": "1270360 kB",
+      "Threads": "7",
+      "pid": 780230,
+      "connections": 1,
+      "unit_state": "active"
+    }
+  },
+  "after_load": {
+    "tcloud": {
+      "Uid": "996\t996\t996\t996",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000001000",
+      "CapBnd": "0000000000001000",
+      "CapAmb": "0000000000001000",
+      "NoNewPrivs": "1",
+      "VmRSS": "35892 kB",
+      "VmSize": "1338248 kB",
+      "Threads": "7",
+      "pid": 3308765,
+      "connections": 4,
+      "unit_state": "active"
+    },
+    "tlite": {
+      "Uid": "997\t997\t997\t997",
+      "Gid": "989\t989\t989\t989",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "20644 kB",
+      "VmSize": "1272396 kB",
+      "Threads": "8",
+      "pid": 666841,
+      "connections": 2,
+      "unit_state": "active"
+    },
+    "debian": {
+      "Uid": "995\t995\t995\t995",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "17804 kB",
+      "VmSize": "1337680 kB",
+      "Threads": "13",
+      "pid": 780230,
+      "connections": 2,
+      "unit_state": "active"
+    }
+  },
+  "after_a_crash": [
+    {
+      "source": "tcloud",
+      "targets": [
+        "tlite",
+        "debian"
+      ],
+      "via_socks": false,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 3.085
+    },
+    {
+      "source": "tlite",
+      "targets": [
+        "tcloud",
+        "debian"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 1.556
+    },
+    {
+      "source": "debian",
+      "targets": [
+        "tcloud",
+        "tlite"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 1.607
+    }
+  ],
+  "a_crash_preserves_identity_ip": true,
+  "after_b_restart": [
+    {
+      "source": "tcloud",
+      "targets": [
+        "tlite",
+        "debian"
+      ],
+      "via_socks": false,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 0.837
+    },
+    {
+      "source": "tlite",
+      "targets": [
+        "tcloud",
+        "debian"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 1.409
+    },
+    {
+      "source": "debian",
+      "targets": [
+        "tcloud",
+        "tlite"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 2.01
+    }
+  ],
+  "after_a_restart": [
+    {
+      "source": "tcloud",
+      "targets": [
+        "tlite",
+        "debian"
+      ],
+      "via_socks": false,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 0.659
+    },
+    {
+      "source": "tlite",
+      "targets": [
+        "tcloud",
+        "debian"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 1.451
+    },
+    {
+      "source": "debian",
+      "targets": [
+        "tcloud",
+        "tlite"
+      ],
+      "via_socks": true,
+      "concurrent_tcp_streams": 2,
+      "payload_bytes_each": 65536,
+      "half_close": true,
+      "server_first": true,
+      "udp": true,
+      "empty_udp": true,
+      "udp_peer_selection": true,
+      "elapsed_seconds": 1.938
+    }
+  ],
+  "restarts_preserve_identity_ip": true,
+  "final": {
+    "tcloud": {
+      "Uid": "996\t996\t996\t996",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000001000",
+      "CapBnd": "0000000000001000",
+      "CapAmb": "0000000000001000",
+      "NoNewPrivs": "1",
+      "VmRSS": "19592 kB",
+      "VmSize": "1272640 kB",
+      "Threads": "7",
+      "pid": 3309647,
+      "connections": 4,
+      "unit_state": "active"
+    },
+    "tlite": {
+      "Uid": "997\t997\t997\t997",
+      "Gid": "989\t989\t989\t989",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "17692 kB",
+      "VmSize": "1271228 kB",
+      "Threads": "8",
+      "pid": 668672,
+      "connections": 2,
+      "unit_state": "active"
+    },
+    "debian": {
+      "Uid": "995\t995\t995\t995",
+      "Gid": "994\t994\t994\t994",
+      "CapEff": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapAmb": "0000000000000000",
+      "NoNewPrivs": "1",
+      "VmRSS": "14800 kB",
+      "VmSize": "1271976 kB",
+      "Threads": "11",
+      "pid": 780699,
+      "connections": 2,
+      "unit_state": "active"
+    }
+  },
+  "result": "PASS"
+}

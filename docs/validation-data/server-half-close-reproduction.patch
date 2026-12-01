@@ -1,0 +1,68 @@
+--- /dev/null
++++ b/internal/tunnel/server_half_close_repro_test.go
+@@ -0,0 +1,65 @@
++package tunnel
++
++import (
++	"fmt"
++	"io"
++	"net"
++	"testing"
++	"time"
++
++	M "github.com/sagernet/sing/common/metadata"
++	"github.com/sagernet/sing/protocol/socks/socks5"
++)
++
++func TestKnownServerHalfCloseKeepsUpload(t *testing.T) {
++	_, client, ctx := testPair(t)
++	proxy := startSOCKS(t, ctx, client)
++	for _, mode := range []string{"direct", "crow"} {
++		t.Run(mode, func(t *testing.T) {
++			target, err := net.Listen("tcp", "127.0.0.1:0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer target.Close()
++			received := make(chan []byte, 1)
++			go func() {
++				conn, err := target.Accept()
++				if err != nil {
++					return
++				}
++				defer conn.Close()
++				conn.Write([]byte("banner\n"))
++				conn.(*net.TCPConn).CloseWrite()
++				data, _ := io.ReadAll(conn)
++				received <- data
++			}()
++			var conn net.Conn
++			if mode == "direct" {
++				conn, err = net.Dial("tcp", target.Addr().String())
++				if err != nil {
++					t.Fatal(err)
++				}
++			} else {
++				dest := M.ParseSocksaddr(net.JoinHostPort("10.203.0.1", fmt.Sprint(target.Addr().(*net.TCPAddr).Port)))
++				conn, _ = socksRequest(t, proxy, socks5.CommandConnect, dest)
++			}
++			defer conn.Close()
++			if _, err := io.ReadAll(conn); err != nil {
++				t.Fatal(err)
++			}
++			// A real TCP half-close lets the client continue writing after receiving EOF.
++			if _, err := conn.Write([]byte("upload after EOF")); err != nil {
++				t.Log("client write failed", err)
++			}
++			conn.(*net.TCPConn).CloseWrite()
++			select {
++			case got := <-received:
++				if string(got) != "upload after EOF" {
++					t.Fatalf("server upload half was closed; received %q", got)
++				}
++			case <-time.After(time.Second):
++				t.Fatal("target did not finish")
++			}
++		})
++	}
++}

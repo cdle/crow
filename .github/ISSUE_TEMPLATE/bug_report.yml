@@ -1,0 +1,29 @@
+name: Bug report
+description: 报告可复现的问题
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Crow 版本
+      description: 提供 crow version 输出及提交版本。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: A/B 的系统、架构、Go 版本以及是否启用 TUN。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤与预期结果
+      description: 提供最小复现步骤；请移除 UUID、私钥和敏感流量。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      render: text

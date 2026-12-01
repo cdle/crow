@@ -1,0 +1,38 @@
+{
+  "tcloud": {
+    "duration_seconds": 60.646,
+    "ssh_banner_checks": 14,
+    "same_pid": true,
+    "rss_kib_start": 19592,
+    "rss_kib_end": 18784,
+    "cpu_seconds_delta": 0.04,
+    "cap_eff": "0000000000001000",
+    "latency_ms_min": 12.446,
+    "latency_ms_max": 79.535,
+    "service": "crow-server"
+  },
+  "tlite": {
+    "duration_seconds": 60.652,
+    "ssh_banner_checks": 14,
+    "same_pid": true,
+    "rss_kib_start": 17756,
+    "rss_kib_end": 18428,
+    "cpu_seconds_delta": 0.04,
+    "cap_eff": "0000000000000000",
+    "latency_ms_min": 11.401,
+    "latency_ms_max": 83.073,
+    "service": "crow-client"
+  },
+  "debian": {
+    "duration_seconds": 60.893,
+    "ssh_banner_checks": 14,
+    "same_pid": true,
+    "rss_kib_start": 15100,
+    "rss_kib_end": 16260,
+    "cpu_seconds_delta": 0.2,
+    "cap_eff": "0000000000000000",
+    "latency_ms_min": 43.266,
+    "latency_ms_max": 235.714,
+    "service": "crow-client"
+  }
+}

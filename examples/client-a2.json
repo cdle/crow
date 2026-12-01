@@ -1,0 +1,20 @@
+{
+  "mode": "client",
+  "server": "B.example:8443",
+  "join_key": "02868893-a101-548d-b72d-bb90b447209b",
+  "state_file": "client-a2.state.json",
+  "socks_listen": "127.0.0.1:1080",
+  "target_host": "127.0.0.1",
+  "tls": {
+    "server_name": "B.example",
+    "ca_file": "ca.pem"
+  },
+  "mux": {
+    "max_connections": 1,
+    "min_streams": 16
+  },
+  "reconnect": {
+    "min_delay_ms": 200,
+    "max_delay_ms": 10000
+  }
+}

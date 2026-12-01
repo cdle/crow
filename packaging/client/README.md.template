@@ -1,0 +1,70 @@
+# Crow A：Linux amd64 直接部署包
+
+包内已包含 Linux amd64 程序、连接 tlite B 的配置、TLS 信任配置、systemd 单元和安装脚本。
+版本：@VERSION@；源码提交：@SOURCE_COMMIT@；打包时间：@BUILD_DATE@。
+
+## 安装为后台服务
+
+适用于 x86_64 / amd64 的 Linux，使用 systemd，例如 Debian、Ubuntu。
+安装脚本需要 root；Crow 服务以独立 crow 用户运行，capability 为空。
+
+```sh
+tar -xzf crow-a-linux-amd64.tar.gz
+cd crow-a-linux-amd64
+sha256sum -c SHA256SUMS
+sudo sh ./install.sh
+journalctl -u crow-client -n 30 --no-pager
+```
+
+无需编译或填写密钥。默认 SOCKS5 为 `127.0.0.1:1080`，若已占用，请在安装前修改
+`client.json` 的 socks_listen，并相应重新生成 SHA256SUMS；或安装后修改
+`/etc/crow/client.json` 并执行 `sudo systemctl restart crow-client`。
+
+日志出现 `reverse carrier connected` 和 `virtual_ip=10.253.240.x` 表示已连通 B。
+B 位于 tlite，监听 TCP 24443，使用 TLS 1.3 并校验服务名 `@TLS_SERVER_NAME@`，
+@TLS_TRUST_DESCRIPTION@
+
+```sh
+systemctl status crow-client --no-pager
+sudo systemctl restart crow-client
+sudo journalctl -u crow-client -f
+```
+
+## 普通用户前台运行
+
+解压到当前用户可写目录后，在目录中执行：
+
+```sh
+./run.sh
+```
+
+前台模式的 UUID 保存在包目录内 `state/identity.state.json`；请保留该文件。
+前台和 systemd 模式使用不同状态位置，首次切换模式会产生新身份。
+
+## 访问方式与身份
+
+A 上的应用通过本机免密 SOCKS5 `127.0.0.1:1080` 访问 B 的虚拟 IP
+`10.253.240.1` 或其他已加入的 A。B 可通过分配给 A 的虚拟 IP 访问 A 的
+`127.0.0.1:原端口` 服务。此包不在 A 上创建虚拟网卡。使用支持 Echo 的 B 时，B 可对 A 的虚拟 IP 发起真实回显探测；它不代表某个 TCP/UDP 服务已就绪。
+
+包内没有 UUID、升级事务或身份状态文件。每台新机器首次启动自动生成自己的 UUID。
+systemd 安装的身份文件是 `/var/lib/crow/identity.state.json`，权限 0600。
+重启或重复运行安装脚本保留该身份；请不要将某台机器生成的身份文件复制到其他 A。
+
+## 文件位置与恢复
+
+- 程序：`/opt/crow/crow`
+- 配置与加入密钥：`/etc/crow/client.json`，root:crow 0640
+- @TLS_CA_LOCATION@
+- 身份：`/var/lib/crow/identity.state.json`，crow:crow 0600
+- systemd 单元：`/etc/systemd/system/crow-client.service`
+
+重复安装前，已有配置会复制到 `/var/backups/crow/client-before-install-*`。
+恢复时停止服务，恢复配置、原配置引用的 CA（如有）及该机自己的身份文件，维持上述所有者和权限后再启动。
+本包含可加入 B 的真实加入密钥，只向你要接入的设备分发。不要上传公开代码仓库。
+包内不含 B 或 CA 的任何私钥。
+
+B 面板可在支持升级的节点上选择公开 release；A 会先校验版本和配置，并在 30 秒内未获 B 确认时回滚。升级不改变 UUID、虚拟 IP 或 SSH 主机密钥。默认内置 SSH 关闭，启用后仅在 A 虚拟端口提供服务。
+
+TCP/UDP 均可互访。当前传输层对“目标先关闭发送方向、之后继续等待上传”的特殊
+TCP 半关闭顺序有限制；普通双向传输和客户端先结束上传的流程已验证。
